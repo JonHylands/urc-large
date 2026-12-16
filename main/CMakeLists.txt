@@ -3,11 +3,17 @@ idf_component_register(
         "main.cpp"
         "lvgl_port.cpp"
         "ui/theme.cpp"
+        "ui/images.cpp"
         "ui/nav/window.cpp"
         "ui/nav/navigator.cpp"
         "ui/screens/admin_window.cpp"
         "ui/screens/diagnostics_window.cpp"
         "ui/screens/robot_windows.cpp"
     INCLUDE_DIRS "."
-    REQUIRES board lvgl esp_timer esp_lcd freertos log heap
+    REQUIRES board lvgl esp_timer esp_lcd freertos log heap espressif__esp_jpeg
+    EMBED_FILES
+        "../assets/robots/crawler.jpg"
+        "../assets/robots/pendu.jpg"
+        "../assets/robots/roz.jpg"
+        "../assets/robots/ttrobot.jpg"
 )
