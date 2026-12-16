@@ -2,6 +2,7 @@ idf_component_register(
     SRCS
         "main.cpp"
         "lvgl_port.cpp"
+        "storage.cpp"
         "ui/theme.cpp"
         "ui/images.cpp"
         "ui/nav/window.cpp"
@@ -9,11 +10,16 @@ idf_component_register(
         "ui/screens/admin_window.cpp"
         "ui/screens/diagnostics_window.cpp"
         "ui/screens/robot_windows.cpp"
+        "ui/screens/theme_window.cpp"
     INCLUDE_DIRS "."
-    REQUIRES board lvgl esp_timer esp_lcd freertos log heap espressif__esp_jpeg
+    REQUIRES board lvgl esp_timer esp_lcd freertos log heap nvs_flash spiffs json vfs espressif__esp_jpeg
     EMBED_FILES
         "../assets/robots/crawler.jpg"
         "../assets/robots/pendu.jpg"
         "../assets/robots/roz.jpg"
         "../assets/robots/ttrobot.jpg"
 )
+
+# data/ (theme-*.json etc.) -> SPIFFS image for the "storage" partition,
+# written by `idf.py flash`.
+spiffs_create_partition_image(storage ../data FLASH_IN_PROJECT)

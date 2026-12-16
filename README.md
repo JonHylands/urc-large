@@ -38,10 +38,18 @@ Kconfig values in `sdkconfig.defaults`. After changing that file, delete `sdkcon
 ```
 components/board/   Board support: I2C, TCA9554, ST7701S + RGB panel, CST820, backlight, battery
 main/lvgl_port.*    LVGL glue: direct-mode double buffering, vsync-synced swaps, touch indev, task + lock
-main/ui/            Theme palette (from the old URC themes) and the bring-up screen
+main/ui/            Themes, images, nav framework (nav/), windows (screens/)
+data/               Files for the storage partition (theme-*.json)
+assets/, tools/     Robot photos and the script that crops them
 docs/hardware.md    Pin map, timings and board gotchas
 docs/porting-plan.md  What the old URC does and how it maps to this codebase
 ```
+
+## Themes
+
+The themes are `data/theme-*.json` files, in the same format as the MicroPython URC. To add one, put a new
+file in `data/` and run `idf.py flash`; it then shows up on the THEMES screen. The format is described at
+the top of `main/ui/theme.h`.
 
 ## Threading
 

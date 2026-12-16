@@ -82,7 +82,9 @@ main/robots/        One module per robot: menu entries + mission defs + telemetr
 1. ✅ **Bring-up:** display, touch, backlight, buzzer, battery on a test screen.
 2. ✅ **Nav framework** (`main/ui/nav/`): chains, stack, edge swipes, edge hints and page dots, screensaver.
    Admin window with battery readout. Diagnostics window. Placeholder robot chain and Choose menus.
-   - Still to do: the Theme window (`Navigator::rebuild_all()` is ready for it).
+   - Theme picker: `theme-*.json` files in `data/` (the old URC's format) are loaded from SPIFFS. The choice
+     is saved in NVS.
+   - Real robot photos in the robot chain.
 3. `EspNowLink` plus a robot telemetry model, tested against the existing `urc_peer` bridge.
 4. Robot chain with image pages and Choose menus.
 5. Pendu PID screen and Roz/Pendu mission run screens.

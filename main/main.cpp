@@ -6,12 +6,16 @@
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "nvs_flash.h"
+#include "storage.h"
 #include "lvgl_port.h"
 #include "ui/images.h"
 #include "ui/nav/navigator.h"
 #include "ui/screens/admin_window.h"
 #include "ui/screens/diagnostics_window.h"
 #include "ui/screens/robot_windows.h"
+#include "ui/screens/theme_window.h"
+#include "ui/theme.h"
 
 namespace {
 
@@ -19,7 +23,7 @@ constexpr const char* TAG = "urc";
 constexpr uint8_t kDefaultBrightness = 70;
 
 // Window tree, same shape as the MicroPython URC:
-//   level 0  [ADMIN, DIAGNOSTICS]                 (old: [Admin, Theme])
+//   level 0  [ADMIN, THEMES, DIAGNOSTICS]         (old: [Admin, Theme])
 //   level 1  [CRAWLER, PENDU, ROZ, TTROBOT]       pushed by tapping the ADMIN title
 //   level 2  Choose menu                          pushed by tapping a robot
 void build_ui(board::Board& b) {
@@ -39,6 +43,7 @@ void build_ui(board::Board& b) {
     auto admin = std::make_shared<ui::WindowChain>(
         "admin", std::vector<ui::WindowPtr>{
                      std::make_shared<ui::AdminWindow>(b, robots),
+                     std::make_shared<ui::ThemeWindow>(),
                      std::make_shared<ui::DiagnosticsWindow>(b),
                  });
 
@@ -47,10 +52,22 @@ void build_ui(board::Board& b) {
     nav.push(admin);
 }
 
+void init_nvs() {
+    esp_err_t err = nvs_flash_init();
+    if (err == ESP_ERR_NVS_NO_FREE_PAGES || err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
+        ESP_LOGW(TAG, "NVS partition reformatted");
+        ESP_ERROR_CHECK(nvs_flash_erase());
+        err = nvs_flash_init();
+    }
+    ESP_ERROR_CHECK(err);
+}
+
 }  // namespace
 
 extern "C" void app_main() {
     ESP_LOGI(TAG, "URC-LARGE starting");
+    init_nvs();
+    if (storage::mount() != ESP_OK) ESP_LOGW(TAG, "no storage: built-in theme only");
 
     auto& b = board::get();
     ESP_ERROR_CHECK(b.init());
@@ -58,6 +75,7 @@ extern "C" void app_main() {
 
     {
         gfx::Lock lock;
+        ui::load_themes(storage::kBasePath);
         build_ui(b);
     }
 
