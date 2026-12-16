@@ -1,4 +1,4 @@
-# Where we left off (2026-12-16, evening)
+# Where we left off (2026-12-16, late evening)
 
 Handoff notes for the next session. Delete or update as things get done.
 
@@ -21,6 +21,28 @@ Handoff notes for the next session. Delete or update as things get done.
 - The matching Roz changes are committed and pushed too (Roz `7161b4c`): see "Where we left off (2026-12-16)" in
   `../Roz/ROZ_WORKLIST.md`.
 - The firmware on the board is the latest build.
+
+## Menu cards and the backdrop (2026-12-16, on the desktop)
+
+- Menus are chains of cards (`main/ui/screens/card_window.*`, previews and status lines in
+  `card_previews.*`), replacing ChooseWindow. Jon picked this from the mockups on the design canvas
+  https://claude.ai/artifact/XfXRk9tUzgN9QJRUxYfTGZ (options A chain, B dial, C list). The menu entry
+  is now MISSIONS (plural: it chooses).
+- Mission cards have a round RUN button and a link status line.
+- `main/ui/backdrop.*`: a dithered vertical gradient, one per accent colour, on every "choose this"
+  window (menu cards, mission cards, admin, themes). It follows the theme's background and is
+  re-rendered on a theme change (`Navigator::rebuild_all` calls `backdrop::clear`). Its strength is
+  `kStrength` (2 = twice the canvas design, as Jon asked after seeing it on the board).
+- Generic drawing helpers moved from `roz_draw.h` to `main/ui/draw.h`.
+- Still open:
+  - The leaf windows (run, sensors, diagnostics) are still flat black. Jon wants to try the
+    gradient on them.
+  - The card, mission card and Roz screens use fixed dark-design colours (`draw::kText`, `kDim`,
+    `kConeBg`...), not the theme, so in Modern Light their text is unreadable. Next: take
+    these from the theme.
+  - The Crawler's orange tint looks olive at double strength. Maybe tint warm accents less.
+- Desktop builds: ESP-IDF v5.5.7 at `~/esp/esp-idf`, `idf.py -B build-desktop`. The URC is on
+  `/dev/ttyACM1` there, the GEEK on ACM0 (`tools/urc_console.py` defaults to ACM0).
 
 ## The SENSORS protocol (Roz, between missions)
 
@@ -71,4 +93,4 @@ buffer) should be fine.
   harmless, cause unknown.
 - "waiting for Roz..." sits under the title (y 62) and overlaps the IMU page's yaw readout and
   the servos page's head label until data arrives.
-- Roz's SERVOS menu item is still a placeholder (todo).
+- Roz's SERVOS card is still a placeholder (todo): it shows the hottest servo if one is reported.

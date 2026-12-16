@@ -1,0 +1,135 @@
+#include "ui/screens/card_window.h"
+
+#include <memory>
+#include <utility>
+
+#include "esp_log.h"
+#include "ui/backdrop.h"
+#include "ui/theme.h"
+
+namespace ui {
+
+using namespace draw;
+
+namespace {
+
+constexpr const char* TAG = "cards";
+constexpr uint32_t kRefreshMs = 1000;
+
+// Layout, from the design canvas (480 x 480).
+constexpr lv_point_t kDial = {240, 206};
+constexpr int32_t kDialR = 122;
+constexpr int32_t kCaptionY = 48;
+constexpr int32_t kLabelY = 362;
+constexpr int32_t kStatusY = 404;
+
+}  // namespace
+
+void draw_tick_ring(const Painter& p, lv_point_t c, int32_t r, lv_color_t edge) {
+    p.disc(c, r, kConeBg, LV_OPA_COVER, 2, edge);
+    // Minor ticks every 5 degrees, major every 45.
+    for (int a = 0; a < 360; a += 5) {
+        const bool major = a % 45 == 0;
+        p.line(polar(c, float(a), float(r - (major ? 14 : 10))), polar(c, float(a), float(r - 4)),
+               major ? kTickMajor : kTickMinor, major ? 3 : 2);
+    }
+}
+
+CardWindow::CardWindow(std::string caption, lv_color_t accent, MenuItem item)
+    : Window(item.label), caption_(std::move(caption)), accent_(accent), item_(std::move(item)) {}
+
+CardWindow::~CardWindow() { stop_timer(); }
+
+void CardWindow::build(lv_obj_t* scr) {
+    screen_ = scr;
+    backdrop::apply(scr, accent_);
+
+    canvas_ = make_canvas(
+        scr, [](lv_event_t* e) { static_cast<CardWindow*>(lv_event_get_user_data(e))->draw(e); }, this);
+
+    lv_obj_t* caption = make_label(scr, &lv_font_montserrat_14, kDim);
+    lv_obj_set_style_text_letter_space(caption, 5, 0);
+    lv_label_set_text(caption, caption_.c_str());
+    place(caption, {240, kCaptionY});
+
+    lv_obj_t* label = make_label(scr, &lv_font_montserrat_40, kText);
+    lv_obj_set_style_text_letter_space(label, 3, 0);
+    lv_label_set_text(label, item_.label.c_str());
+    place(label, {240, kLabelY});
+
+    status_ = make_label(scr, &lv_font_montserrat_20, tint(accent_));
+    lv_obj_set_width(status_, 360);
+    lv_label_set_long_mode(status_, LV_LABEL_LONG_MODE_DOTS);
+    lv_label_set_text(status_, "");
+    place(status_, {240, kStatusY});
+
+    // The whole card is the button. Pressing lights the dial's rim.
+    lv_obj_set_clickable(scr, true);
+    auto repaint = [](lv_event_t* e) { lv_obj_invalidate(static_cast<CardWindow*>(lv_event_get_user_data(e))->canvas_); };
+    lv_obj_add_event_cb(scr, repaint, LV_EVENT_PRESSED, this);
+    lv_obj_add_event_cb(scr, repaint, LV_EVENT_RELEASED, this);
+    lv_obj_add_event_cb(scr, repaint, LV_EVENT_PRESS_LOST, this);
+    lv_obj_add_event_cb(
+        scr,
+        [](lv_event_t* e) {
+            auto* self = static_cast<CardWindow*>(lv_event_get_user_data(e));
+            if (self->item_.action) {
+                self->item_.action();
+            } else {
+                ESP_LOGI(TAG, "%s: %s not ported yet", self->caption_.c_str(), self->item_.label.c_str());
+            }
+        },
+        LV_EVENT_CLICKED, this);
+}
+
+void CardWindow::draw(lv_event_t* e) {
+    const Painter p = painter_for(e);
+    const bool pressed = lv_obj_has_state(screen_, LV_STATE_PRESSED);
+    draw_tick_ring(p, kDial, kDialR, pressed ? accent_ : kRing);
+    if (pressed) p.arc(kDial, kDialR + 2, 4, 0, 360, accent_);
+    if (item_.preview) item_.preview(p, kDial, accent_);
+}
+
+void CardWindow::refresh() {
+    if (!status_) return;
+    if (item_.status) {
+        const CardStatus s = item_.status(accent_);
+        lv_label_set_text(status_, s.text.c_str());
+        lv_obj_set_style_text_color(status_, s.color, 0);
+    }
+    lv_obj_invalidate(canvas_);  // previews may show live data
+}
+
+void CardWindow::on_activate() {
+    refresh();
+    if (!timer_) {
+        timer_ = lv_timer_create([](lv_timer_t* t) { static_cast<CardWindow*>(lv_timer_get_user_data(t))->refresh(); },
+                                 kRefreshMs, this);
+    }
+}
+
+void CardWindow::on_deactivate() { stop_timer(); }
+
+void CardWindow::on_screensaver(bool active) {
+    if (active) {
+        stop_timer();
+    } else {
+        on_activate();
+    }
+}
+
+void CardWindow::stop_timer() {
+    if (timer_) {
+        lv_timer_delete(timer_);
+        timer_ = nullptr;
+    }
+}
+
+ChainPtr make_card_chain(const std::string& name, const std::string& caption, lv_color_t accent,
+                         const std::vector<MenuItem>& items) {
+    std::vector<WindowPtr> cards;
+    for (const MenuItem& item : items) cards.push_back(std::make_shared<CardWindow>(caption, accent, item));
+    return std::make_shared<WindowChain>(name, std::move(cards));
+}
+
+}  // namespace ui

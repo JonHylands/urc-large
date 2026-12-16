@@ -1,5 +1,5 @@
-// Placeholder robot pages and their Choose menus, standing in for the old
-// URC's per-robot root windows until the real ones are ported.
+// A robot's page in the robot chain, and its menu: a chain of cards
+// (ui/screens/card_window.h).
 #pragma once
 
 #include <functional>
@@ -7,18 +7,15 @@
 #include <vector>
 
 #include "ui/images.h"
+#include "ui/nav/navigator.h"
 #include "ui/nav/window.h"
+#include "ui/screens/card_window.h"
 
 namespace ui {
 
-// One entry in a Choose menu. A null action means "not ported yet" (logged).
-struct MenuItem {
-    std::string label;
-    std::function<void()> action;
-};
-
 // A robot's root page in the robot chain: its photo, full screen, as on the
-// old URC. Tapping it opens its Choose menu (if it has menu items).
+// old URC. Tapping it opens its menu cards (if it has menu items); the chain
+// is kept, so it reopens on the card last used.
 class RobotWindow : public Window {
 public:
     // photo may be null: falls back to a tinted disc in the accent colour.
@@ -31,19 +28,7 @@ private:
     lv_obj_t* build_disc(lv_obj_t* screen);
     const images::Jpeg* photo_;
     lv_color_t accent_;
-    std::vector<MenuItem> menu_;
-};
-
-// A pushed menu of choices (old: the "Choose" window).
-class ChooseWindow : public Window {
-public:
-    ChooseWindow(std::string title, std::vector<MenuItem> items);
-
-protected:
-    void build(lv_obj_t* screen) override;
-
-private:
-    std::vector<MenuItem> items_;
+    ChainPtr menu_;
 };
 
 }  // namespace ui

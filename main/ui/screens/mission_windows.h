@@ -1,6 +1,7 @@
 // Mission picker and run screen, from the old URC's Roz/Pendu windows.
 //
-//   MissionWindow  one per mission in a robot's mission chain: name + RUN.
+//   MissionWindow  one per mission in a robot's mission chain: a card with
+//                  the mission's name, a round RUN button and the link status.
 //   RunWindow      live telemetry while a mission runs. Opens PAUSED (as
 //                  before); tap the middle to toggle pause. Sends
 //                  MISSION-STARTED on open, MISSION-STATUS on each toggle,
@@ -20,15 +21,27 @@ class MissionWindow : public Window {
 public:
     // What RUN opens. Default: the generic RunWindow.
     using RunAction = std::function<void(board::Board&, comms::Robot&, const std::string& mission)>;
-    MissionWindow(board::Board& b, comms::Robot& robot, std::string mission, RunAction run = nullptr);
+    MissionWindow(board::Board& b, comms::Robot& robot, std::string mission, lv_color_t accent,
+                  RunAction run = nullptr);
+    ~MissionWindow() override;
+
+    void on_activate() override;
+    void on_deactivate() override;
+    void on_screensaver(bool active) override;
 
 protected:
     void build(lv_obj_t* screen) override;
 
 private:
+    void refresh();
+    void stop_timer();
+
     board::Board& board_;
     comms::Robot& robot_;
+    lv_color_t accent_;
     RunAction run_;
+    lv_obj_t* status_ = nullptr;
+    lv_timer_t* timer_ = nullptr;
 };
 
 class RunWindow : public Window {

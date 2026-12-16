@@ -12,8 +12,11 @@ Working so far:
 
 - **Navigation:** edge swipes between windows, swipe up to go back, screensaver.
 - **Admin, themes and diagnostics:** themes come from JSON files; diagnostics covers touch, colour, backlight, buzzer, battery and memory.
-- **Robots:** a photo page for each robot and its menu.
-- **Missions:** a run screen that shows live telemetry over ESP-NOW and sends the old URC's mission commands.
+- **Robots:** a photo page for each robot. Its menu is a chain of cards: each card shows a live preview
+  in a ticked dial (a route, range cones, servo temperatures) and a status line. Swipe between the cards and tap one to open it.
+- **Backdrop:** windows where you choose something (the menu cards, mission cards, admin and themes) sit on a gradient
+  tinted with the robot's colour. It is dithered, because RGB565 would otherwise show bands (`main/ui/backdrop.h`).
+- **Missions:** a card for each mission, with a round RUN button, and a run screen that shows live telemetry over ESP-NOW and sends the old URC's mission commands.
 - **Roz:** its own run screens (radar, map, body; tap to pause, swipe up and hold to end) and a
   SENSORS screen: ranges, range history, IMU, flow, power and button, and servos (Roz drawn in its
   real pose, temperatures, torque on/off). The packets are listed in `components/comms/include/comms/link.h`.

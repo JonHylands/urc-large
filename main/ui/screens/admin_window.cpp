@@ -3,6 +3,7 @@
 #include <cstdio>
 #include <utility>
 
+#include "ui/backdrop.h"
 #include "ui/theme.h"
 
 namespace ui {
@@ -22,6 +23,7 @@ AdminWindow::~AdminWindow() { stop_timer(); }
 
 void AdminWindow::build(lv_obj_t* scr) {
     const auto& pal = palette();
+    backdrop::apply(scr, pal.scroll);
 
     // The title doubles as the "choose a robot" button, as before.
     lv_obj_t* title = lv_label_create(scr);

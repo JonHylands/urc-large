@@ -6,6 +6,7 @@
 
 #include "esp_log.h"
 #include "lvgl_port.h"
+#include "ui/backdrop.h"
 #include "ui/theme.h"
 
 namespace ui {
@@ -197,15 +198,17 @@ void Navigator::rebuild_all() {
     for (Window* each : Window::all()) {
         if (each != w) each->discard_screen();
     }
+    // Swap to a throwaway screen so the current one can be deleted.
+    lv_obj_t* temp = lv_obj_create(nullptr);
+    lv_screen_load(temp);
+    if (w) w->discard_screen();
+    // No screen uses the backdrops now: re-render them for the new theme.
+    backdrop::clear();
     if (w) {
-        // Swap to a throwaway screen so the current one can be deleted.
-        lv_obj_t* temp = lv_obj_create(nullptr);
-        lv_screen_load(temp);
-        w->discard_screen();
         lv_screen_load(w->screen());
-        lv_obj_delete(temp);
         w->on_activate();
     }
+    lv_obj_delete(temp);
     lv_obj_clean(lv_layer_top());
     build_chrome();
     update_chrome();

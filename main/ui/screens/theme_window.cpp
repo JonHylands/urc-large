@@ -4,6 +4,7 @@
 #include <string>
 
 #include "ui/nav/navigator.h"
+#include "ui/backdrop.h"
 #include "ui/theme.h"
 
 namespace ui {
@@ -26,6 +27,8 @@ void apply_theme_async(void* index) {
 ThemeWindow::ThemeWindow() : Window("THEMES") {}
 
 void ThemeWindow::build(lv_obj_t* scr) {
+    backdrop::apply(scr, palette().scroll);
+
     lv_obj_t* title = lv_label_create(scr);
     lv_label_set_text(title, "THEMES");
     lv_obj_set_style_text_font(title, &lv_font_montserrat_48, 0);

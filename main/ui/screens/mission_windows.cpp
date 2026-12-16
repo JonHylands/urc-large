@@ -8,6 +8,9 @@
 
 #include "esp_timer.h"
 #include "ui/nav/navigator.h"
+#include "ui/backdrop.h"
+#include "ui/draw.h"
+#include "ui/screens/card_previews.h"
 #include "ui/theme.h"
 
 namespace ui {
@@ -17,37 +20,67 @@ constexpr uint32_t kRefreshMs = 200;
 constexpr uint32_t kUrcVoltsEvery = 5;  // refreshes (= 1 s)
 constexpr int64_t kLinkTimeoutMs = 1500;
 constexpr const char* kDeg = "\xC2\xB0";  // °
+
+// The mission card's RUN button and the tick ring around it.
+constexpr lv_point_t kRunCentre = {240, 262};
+constexpr int32_t kRunR = 88;
+constexpr int32_t kRunRing = 108;
 }  // namespace
 
 // ---------------------------------------------------------------------------
 // MissionWindow
 // ---------------------------------------------------------------------------
 
-MissionWindow::MissionWindow(board::Board& b, comms::Robot& robot, std::string mission, RunAction run)
-    : Window(std::move(mission)), board_(b), robot_(robot), run_(std::move(run)) {}
+MissionWindow::MissionWindow(board::Board& b, comms::Robot& robot, std::string mission, lv_color_t accent,
+                             RunAction run)
+    : Window(std::move(mission)), board_(b), robot_(robot), accent_(accent), run_(std::move(run)) {}
+
+MissionWindow::~MissionWindow() { stop_timer(); }
 
 void MissionWindow::build(lv_obj_t* scr) {
+    using namespace draw;
     const auto& pal = palette();
+    backdrop::apply(scr, accent_);
 
-    lv_obj_t* caption = lv_label_create(scr);
+    // The tick ring around the RUN button.
+    make_canvas(
+        scr,
+        [](lv_event_t* e) {
+            const Painter p = painter_for(e);
+            draw_tick_ring(p, kRunCentre, kRunRing, kRing);
+        },
+        nullptr);
+
+    lv_obj_t* caption = make_label(scr, &lv_font_montserrat_14, kDim);
+    lv_obj_set_style_text_letter_space(caption, 4, 0);
     lv_label_set_text_fmt(caption, "%s MISSION", robot_.name().c_str());
-    lv_obj_set_style_text_font(caption, &lv_font_montserrat_28, 0);
-    lv_obj_align(caption, LV_ALIGN_TOP_MID, 0, 70);
+    place(caption, {240, 48});
 
-    lv_obj_t* title = lv_label_create(scr);
+    lv_obj_t* title = make_label(scr, &lv_font_montserrat_48, pal.title);
+    lv_obj_set_style_text_letter_space(title, 2, 0);
     lv_label_set_text(title, name().c_str());
-    lv_obj_set_style_text_font(title, &lv_font_montserrat_48, 0);
-    lv_obj_set_style_text_color(title, pal.title, 0);
-    lv_obj_align(title, LV_ALIGN_CENTER, 0, -40);
+    place(title, {240, 100});
 
     lv_obj_t* run = lv_button_create(scr);
-    lv_obj_set_size(run, 290, 66);
-    lv_obj_align(run, LV_ALIGN_CENTER, 0, 70);
-    lv_obj_set_style_bg_color(run, pal.button, 0);
-    lv_obj_t* l = lv_label_create(run);
-    lv_label_set_text(l, "RUN");
-    lv_obj_set_style_text_font(l, &lv_font_montserrat_28, 0);
-    lv_obj_center(l);
+    lv_obj_remove_style_all(run);
+    lv_obj_set_size(run, 2 * kRunR, 2 * kRunR);
+    lv_obj_set_pos(run, kRunCentre.x - kRunR, kRunCentre.y - kRunR);
+    lv_obj_set_style_radius(run, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_opa(run, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_color(run, kConeBg, 0);
+    lv_obj_set_style_bg_color(run, mix(kConeBg, accent_, 0.35f), LV_STATE_PRESSED);
+    lv_obj_set_style_border_width(run, 4, 0);
+    lv_obj_set_style_border_color(run, accent_, 0);
+    lv_obj_set_style_border_color(run, tint(accent_), LV_STATE_PRESSED);
+
+    lv_obj_t* play = make_label(run, &lv_font_montserrat_48, accent_);
+    lv_label_set_text(play, LV_SYMBOL_PLAY);
+    lv_obj_align(play, LV_ALIGN_CENTER, 4, -12);
+    lv_obj_t* word = make_label(run, &lv_font_montserrat_20, kText);
+    lv_obj_set_style_text_letter_space(word, 4, 0);
+    lv_label_set_text(word, "RUN");
+    lv_obj_align(word, LV_ALIGN_CENTER, 2, 40);
+
     lv_obj_add_event_cb(
         run,
         [](lv_event_t* e) {
@@ -60,11 +93,42 @@ void MissionWindow::build(lv_obj_t* scr) {
         },
         LV_EVENT_CLICKED, this);
 
-    if (!robot_.configured()) {
-        lv_obj_t* warn = lv_label_create(scr);
-        lv_label_set_text(warn, "no MAC set in secrets.h");
-        lv_obj_set_style_text_color(warn, pal.alert, 0);
-        lv_obj_align(warn, LV_ALIGN_CENTER, 0, 130);
+    status_ = make_label(scr, &lv_font_montserrat_20, kDim);
+    lv_obj_set_width(status_, 360);
+    lv_label_set_long_mode(status_, LV_LABEL_LONG_MODE_DOTS);
+    lv_label_set_text(status_, "");
+    place(status_, {240, 404});
+}
+
+void MissionWindow::refresh() {
+    if (!status_) return;
+    const CardStatus s = cards::link_status(robot_)(accent_);
+    lv_label_set_text(status_, s.text.c_str());
+    lv_obj_set_style_text_color(status_, s.color, 0);
+}
+
+void MissionWindow::on_activate() {
+    refresh();
+    if (!timer_) {
+        timer_ = lv_timer_create(
+            [](lv_timer_t* t) { static_cast<MissionWindow*>(lv_timer_get_user_data(t))->refresh(); }, 1000, this);
+    }
+}
+
+void MissionWindow::on_deactivate() { stop_timer(); }
+
+void MissionWindow::on_screensaver(bool active) {
+    if (active) {
+        stop_timer();
+    } else {
+        on_activate();
+    }
+}
+
+void MissionWindow::stop_timer() {
+    if (timer_) {
+        lv_timer_delete(timer_);
+        timer_ = nullptr;
     }
 }
 
