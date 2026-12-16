@@ -23,7 +23,7 @@ constexpr int32_t kMenuGap = 14;
 // ---------------------------------------------------------------------------
 
 RobotWindow::RobotWindow(std::string name, const images::Jpeg* photo, lv_color_t accent,
-                         std::vector<std::string> menu)
+                         std::vector<MenuItem> menu)
     : Window(std::move(name)), photo_(photo), accent_(accent), menu_(std::move(menu)) {}
 
 void RobotWindow::build(lv_obj_t* scr) {
@@ -96,7 +96,7 @@ lv_obj_t* RobotWindow::build_disc(lv_obj_t* scr) {
 // ChooseWindow
 // ---------------------------------------------------------------------------
 
-ChooseWindow::ChooseWindow(std::string title, std::vector<std::string> items)
+ChooseWindow::ChooseWindow(std::string title, std::vector<MenuItem> items)
     : Window(std::move(title)), items_(std::move(items)) {}
 
 void ChooseWindow::build(lv_obj_t* scr) {
@@ -115,21 +115,27 @@ void ChooseWindow::build(lv_obj_t* scr) {
     lv_obj_set_style_pad_row(column, kMenuGap, 0);
     lv_obj_align(column, LV_ALIGN_CENTER, 0, 34);
 
-    for (const auto& item : items_) {
+    for (size_t i = 0; i < items_.size(); ++i) {
+        const MenuItem& item = items_[i];
         lv_obj_t* btn = lv_button_create(column);
         lv_obj_set_size(btn, kMenuButtonW, kMenuButtonH);
         lv_obj_set_style_bg_color(btn, pal.button, 0);
         lv_obj_t* l = lv_label_create(btn);
-        lv_label_set_text(l, item.c_str());
+        lv_label_set_text(l, item.label.c_str());
         lv_obj_set_style_text_font(l, &lv_font_montserrat_28, 0);
         lv_obj_center(l);
+        lv_obj_set_user_data(btn, reinterpret_cast<void*>(i));
         lv_obj_add_event_cb(
             btn,
             [](lv_event_t* e) {
                 auto* btn = static_cast<lv_obj_t*>(lv_event_get_target(e));
                 auto* self = static_cast<ChooseWindow*>(lv_event_get_user_data(e));
-                const char* item = lv_label_get_text(lv_obj_get_child(btn, 0));
-                ESP_LOGI(TAG, "%s: chose %s (not ported yet)", self->name().c_str(), item);
+                const MenuItem& item = self->items_[reinterpret_cast<size_t>(lv_obj_get_user_data(btn))];
+                if (item.action) {
+                    item.action();
+                } else {
+                    ESP_LOGI(TAG, "%s: %s not ported yet", self->name().c_str(), item.label.c_str());
+                }
             },
             LV_EVENT_CLICKED, this);
     }

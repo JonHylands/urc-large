@@ -1,0 +1,126 @@
+// ESP-NOW link to the robots, speaking the MicroPython URC's protocol: one
+// JSON object per packet.
+//
+//   URC -> robot   {"type": "MISSION-STARTED", "mission_name": ...}
+//                  {"type": "MISSION-STATUS", "paused": bool}
+//                  {"type": "MISSION-ENDED"}
+//                  {"type": "GET_PID"}
+//                  {"type": "SET_PID", "p_value": .., "i_value": .., "d_value": ..}
+//   robot -> URC   telemetry, no type field, any subset of:
+//                  rv, heading, pos [x,y], t_pos [x,y], t_name, nav, obstacle,
+//                  gps_sc, gps_sf, state, pid_p, pid_i, pid_d
+//
+// Packets arrive in the WiFi task and are queued; poll() (run from an LVGL
+// timer) applies them, so everything else here is used from the LVGL task.
+#pragma once
+
+#include <array>
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "cJSON.h"
+#include "esp_err.h"
+
+namespace comms {
+
+using Mac = std::array<uint8_t, 6>;
+std::string to_string(const Mac& mac);
+bool is_zero(const Mac& mac);
+
+// Latest values from a robot's telemetry. Each group has a has_* flag
+// because robots send any subset of the keys.
+struct Telemetry {
+    bool has_volts = false;    float volts = 0;           // rv
+    bool has_heading = false;  float heading = 0;         // heading, degrees
+    bool has_pos = false;      float x = 0, y = 0;        // pos, metres
+    bool has_target = false;   float tx = 0, ty = 0;      // t_pos
+    std::string target_name;                              // t_name
+    std::string nav;                                      // nav
+    std::string state;                                    // state (Crawler FSM)
+    bool has_obstacle = false; int obstacle = 0;          // obstacle
+    bool has_gps = false;      int gps_sats = 0;          // gps_sc
+                               int gps_fix = 0;           // gps_sf: 0 none, 1 GPS, 2 DGPS
+    bool has_pid = false;      float pid_p = 0, pid_i = 0, pid_d = 0;
+};
+
+class Robot {
+public:
+    Robot(std::string name, const Mac& mac) : name_(std::move(name)), mac_(mac) {}
+
+    const std::string& name() const { return name_; }
+    const Mac& mac() const { return mac_; }
+    bool configured() const { return !is_zero(mac_); }
+
+    const Telemetry& telemetry() const { return t_; }
+    void clear_telemetry() { t_ = Telemetry{}; }
+
+    // Time since the last packet from this robot, in ms; < 0 if never heard.
+    int64_t ms_since_heard() const;
+    bool online(int64_t within_ms = 1500) const;
+    int rssi() const { return rssi_; }
+    uint32_t packets() const { return packets_; }
+
+    // Send a JSON object. Returns false if it couldn't be queued.
+    bool send(const cJSON* packet);
+    // Convenience: {"type": type} plus any fields already in `extra`.
+    bool send_type(const char* type, cJSON* extra = nullptr);
+
+private:
+    friend class Link;
+    void apply(const cJSON* packet, int rssi);
+
+    std::string name_;
+    Mac mac_;
+    Telemetry t_;
+    int64_t last_rx_us_ = 0;
+    int rssi_ = 0;
+    uint32_t packets_ = 0;
+};
+
+class Link {
+public:
+    static Link& get();
+
+    // Bring up WiFi (STA, not connected) and ESP-NOW on `channel`. Call once,
+    // after nvs_flash_init().
+    esp_err_t start(uint8_t channel = 1);
+    bool started() const { return started_; }
+    Mac own_mac() const { return own_mac_; }
+
+    // Register a robot. A zero MAC is allowed (robot not configured yet):
+    // it never receives, and send() fails.
+    Robot& add_robot(const std::string& name, const Mac& mac);
+    Robot* find(const std::string& name);
+
+    // Drain received packets: update each matching robot's telemetry, then
+    // call listeners. Call regularly from the LVGL task.
+    void poll();
+
+    // Called for every packet from a known robot, after its telemetry is
+    // updated. Returns an id for unsubscribe().
+    using Listener = std::function<void(Robot& robot, const cJSON* packet)>;
+    int subscribe(Listener fn);
+    void unsubscribe(int id);
+
+    uint32_t dropped() const { return dropped_; }
+    uint32_t tx_ok() const { return tx_ok_; }      // sends the peer acked
+    uint32_t tx_failed() const { return tx_fail_; }  // sends with no ack
+
+private:
+    Link() = default;
+    bool send_raw(const Mac& mac, const char* json);
+    friend class Robot;
+
+    bool started_ = false;
+    Mac own_mac_{};
+    std::vector<std::unique_ptr<Robot>> robots_;
+    std::vector<std::pair<int, Listener>> listeners_;
+    int next_listener_ = 1;
+    uint32_t dropped_ = 0;
+    uint32_t tx_ok_ = 0, tx_fail_ = 0;
+};
+
+}  // namespace comms

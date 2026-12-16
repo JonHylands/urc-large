@@ -8,13 +8,24 @@ The predecessor is the MicroPython URC in `../urc` (240×240 GC9A01).
 
 ## Status
 
-Bring-up only. The firmware initialises the board and shows a test screen with these checks:
+Working so far:
 
-- **Edge ring:** should sit on the bezel.
-- **R/G/B swatches:** check the colour order.
-- **Touch dot and coordinates:** check touch mapping and orientation.
-- **Backlight slider and BEEP button.**
-- **Battery voltage and free memory.**
+- **Navigation:** edge swipes between windows, swipe up to go back, screensaver.
+- **Admin, themes and diagnostics:** themes come from JSON files; diagnostics covers touch, colour, backlight, buzzer, battery and memory.
+- **Robots:** a photo page for each robot and its menu.
+- **Missions:** a run screen that shows live telemetry over ESP-NOW and sends the old URC's mission commands.
+
+Not ported yet: PID, sensors, motors, servos and the Crawler's cone map.
+
+## Robot link
+
+Each robot's MAC goes in `main/secrets.h`, which git ignores. Copy `main/secrets.example.h` to create it.
+
+To test without a robot, use an ESP32-S3-GEEK running `peer/geek_bridge.py` as its `main.py`. It passes ESP-NOW packets to and from USB serial. Point the robots' MACs at the GEEK, then run:
+
+    python3 tools/robot_sim.py pendu      # or roz, crawler
+
+`tools/robot_sim.py` plays the robot: it sends telemetry and answers mission and PID commands.
 
 ## Build
 
@@ -37,10 +48,13 @@ Kconfig values in `sdkconfig.defaults`. After changing that file, delete `sdkcon
 
 ```
 components/board/   Board support: I2C, TCA9554, ST7701S + RGB panel, CST820, backlight, battery
+components/comms/   ESP-NOW link and per-robot telemetry (old URC JSON protocol)
+main/robots.*       The robot list: photos, MACs, menus, missions
 main/lvgl_port.*    LVGL glue: direct-mode double buffering, vsync-synced swaps, touch indev, task + lock
 main/ui/            Themes, images, nav framework (nav/), windows (screens/)
 data/               Files for the storage partition (theme-*.json)
-assets/, tools/     Robot photos and the script that crops them
+assets/, tools/     Robot photos, the script that crops them, robot simulator
+peer/               GEEK ESP-NOW bridge for the simulator
 docs/hardware.md    Pin map, timings and board gotchas
 docs/porting-plan.md  What the old URC does and how it maps to this codebase
 ```

@@ -85,7 +85,7 @@ main/robots/        One module per robot: menu entries + mission defs + telemetr
    - Theme picker: `theme-*.json` files in `data/` (the old URC's format) are loaded from SPIFFS. The choice
      is saved in NVS.
    - Real robot photos in the robot chain.
-3. `EspNowLink` plus a robot telemetry model, tested against the existing `urc_peer` bridge.
+3. ✅ ESP-NOW link plus a robot telemetry model (`components/comms`), mission picker and the Roz/Pendu run screen. Tested both ways against a GEEK bridge and `tools/robot_sim.py`. Not yet tried against a real robot's `urc_peer`, which needs URC-LARGE's MAC.
 4. Robot chain with image pages and Choose menus.
 5. Pendu PID screen and Roz/Pendu mission run screens.
 6. Rover run screen and cone map.

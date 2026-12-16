@@ -3,6 +3,7 @@ idf_component_register(
         "main.cpp"
         "lvgl_port.cpp"
         "storage.cpp"
+        "robots.cpp"
         "ui/theme.cpp"
         "ui/images.cpp"
         "ui/nav/window.cpp"
@@ -11,8 +12,9 @@ idf_component_register(
         "ui/screens/diagnostics_window.cpp"
         "ui/screens/robot_windows.cpp"
         "ui/screens/theme_window.cpp"
+        "ui/screens/mission_windows.cpp"
     INCLUDE_DIRS "."
-    REQUIRES board lvgl esp_timer esp_lcd freertos log heap nvs_flash spiffs json vfs espressif__esp_jpeg
+    REQUIRES board comms lvgl esp_timer esp_lcd freertos log heap nvs_flash spiffs json vfs espressif__esp_jpeg
     EMBED_FILES
         "../assets/robots/crawler.jpg"
         "../assets/robots/pendu.jpg"

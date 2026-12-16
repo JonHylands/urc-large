@@ -3,17 +3,18 @@
 #include <memory>
 
 #include "board/board.h"
+#include "comms/link.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "nvs_flash.h"
 #include "storage.h"
 #include "lvgl_port.h"
+#include "robots.h"
 #include "ui/images.h"
 #include "ui/nav/navigator.h"
 #include "ui/screens/admin_window.h"
 #include "ui/screens/diagnostics_window.h"
-#include "ui/screens/robot_windows.h"
 #include "ui/screens/theme_window.h"
 #include "ui/theme.h"
 
@@ -26,23 +27,17 @@ constexpr uint8_t kDefaultBrightness = 70;
 //   level 0  [ADMIN, THEMES, DIAGNOSTICS]         (old: [Admin, Theme])
 //   level 1  [CRAWLER, PENDU, ROZ, TTROBOT]       pushed by tapping the ADMIN title
 //   level 2  Choose menu                          pushed by tapping a robot
+//   level 3  [mission, mission, ...]              MISSION in the Choose menu
+//   level 4  run screen                           RUN on a mission
 void build_ui(board::Board& b) {
-    using ui::RobotWindow;
-    auto robots = std::make_shared<ui::WindowChain>(
-        "robots", std::vector<ui::WindowPtr>{
-                      std::make_shared<RobotWindow>("CRAWLER", &ui::images::crawler(), lv_color_make(255, 152, 0),
-                                                    std::vector<std::string>{"MISSION", "SENSORS", "MOTORS"}),
-                      std::make_shared<RobotWindow>("PENDU", &ui::images::pendu(), lv_color_make(156, 39, 176),
-                                                    std::vector<std::string>{"MISSION", "SENSORS", "PID"}),
-                      std::make_shared<RobotWindow>("ROZ", &ui::images::roz(), lv_color_make(33, 150, 243),
-                                                    std::vector<std::string>{"MISSION", "SENSORS", "SERVOS"}),
-                      std::make_shared<RobotWindow>("TTROBOT", &ui::images::ttrobot(), lv_color_make(76, 175, 80),
-                                                    std::vector<std::string>{}),
-                  });
+    auto robot_chain = robots::build_chain(b);
+
+    // Apply received telemetry in the LVGL task.
+    lv_timer_create([](lv_timer_t*) { comms::Link::get().poll(); }, 20, nullptr);
 
     auto admin = std::make_shared<ui::WindowChain>(
         "admin", std::vector<ui::WindowPtr>{
-                     std::make_shared<ui::AdminWindow>(b, robots),
+                     std::make_shared<ui::AdminWindow>(b, robot_chain),
                      std::make_shared<ui::ThemeWindow>(),
                      std::make_shared<ui::DiagnosticsWindow>(b),
                  });
@@ -68,6 +63,7 @@ extern "C" void app_main() {
     ESP_LOGI(TAG, "URC-LARGE starting");
     init_nvs();
     if (storage::mount() != ESP_OK) ESP_LOGW(TAG, "no storage: built-in theme only");
+    if (comms::Link::get().start(1) != ESP_OK) ESP_LOGE(TAG, "ESP-NOW failed to start: no robot link");
 
     auto& b = board::get();
     ESP_ERROR_CHECK(b.init());

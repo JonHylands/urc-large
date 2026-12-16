@@ -1,0 +1,307 @@
+#include "comms/link.h"
+
+#include <cstdio>
+#include <cstring>
+
+#include "esp_event.h"
+#include "esp_log.h"
+#include "esp_mac.h"
+#include "esp_netif.h"
+#include "esp_now.h"
+#include "esp_timer.h"
+#include "esp_wifi.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/queue.h"
+
+namespace comms {
+
+namespace {
+
+constexpr const char* TAG = "link";
+constexpr int kQueueDepth = 16;
+
+struct RxPacket {
+    Mac mac;
+    int rssi;
+    int len;
+    char data[ESP_NOW_MAX_DATA_LEN + 1];
+};
+
+QueueHandle_t s_rx = nullptr;
+volatile uint32_t s_dropped = 0;
+volatile uint32_t s_tx_ok = 0;
+volatile uint32_t s_tx_fail = 0;
+
+// WiFi task context: delivery report for each unicast send (MAC-level ack).
+void on_sent(const esp_now_send_info_t* info, esp_now_send_status_t status) {
+    if (status == ESP_NOW_SEND_SUCCESS) {
+        s_tx_ok = s_tx_ok + 1;
+    } else {
+        s_tx_fail = s_tx_fail + 1;
+    }
+}
+
+// WiFi task context: copy and hand off, nothing else.
+void on_recv(const esp_now_recv_info_t* info, const uint8_t* data, int len) {
+    if (!s_rx || len <= 0 || len > ESP_NOW_MAX_DATA_LEN) return;
+    RxPacket p;
+    std::memcpy(p.mac.data(), info->src_addr, 6);
+    p.rssi = info->rx_ctrl ? info->rx_ctrl->rssi : 0;
+    p.len = len;
+    std::memcpy(p.data, data, len);
+    p.data[len] = '\0';
+    if (xQueueSend(s_rx, &p, 0) != pdTRUE) s_dropped = s_dropped + 1;
+}
+
+bool get_number(const cJSON* obj, const char* key, float& out) {
+    const cJSON* v = cJSON_GetObjectItemCaseSensitive(obj, key);
+    if (!cJSON_IsNumber(v)) return false;
+    out = static_cast<float>(v->valuedouble);
+    return true;
+}
+
+bool get_int(const cJSON* obj, const char* key, int& out) {
+    const cJSON* v = cJSON_GetObjectItemCaseSensitive(obj, key);
+    if (cJSON_IsNumber(v)) {
+        out = v->valueint;
+        return true;
+    }
+    if (cJSON_IsBool(v)) {
+        out = cJSON_IsTrue(v) ? 1 : 0;
+        return true;
+    }
+    return false;
+}
+
+bool get_point(const cJSON* obj, const char* key, float& x, float& y) {
+    const cJSON* v = cJSON_GetObjectItemCaseSensitive(obj, key);
+    if (!cJSON_IsArray(v) || cJSON_GetArraySize(v) < 2) return false;
+    const cJSON* a = cJSON_GetArrayItem(v, 0);
+    const cJSON* b = cJSON_GetArrayItem(v, 1);
+    if (!cJSON_IsNumber(a) || !cJSON_IsNumber(b)) return false;
+    x = static_cast<float>(a->valuedouble);
+    y = static_cast<float>(b->valuedouble);
+    return true;
+}
+
+bool get_string(const cJSON* obj, const char* key, std::string& out) {
+    const cJSON* v = cJSON_GetObjectItemCaseSensitive(obj, key);
+    if (cJSON_IsString(v)) {
+        out = v->valuestring;
+        return true;
+    }
+    if (cJSON_IsNumber(v)) {  // e.g. a cone named 1
+        char buf[24];
+        std::snprintf(buf, sizeof(buf), "%g", v->valuedouble);
+        out = buf;
+        return true;
+    }
+    return false;
+}
+
+}  // namespace
+
+std::string to_string(const Mac& m) {
+    char buf[18];
+    std::snprintf(buf, sizeof(buf), "%02x:%02x:%02x:%02x:%02x:%02x", m[0], m[1], m[2], m[3], m[4], m[5]);
+    return buf;
+}
+
+bool is_zero(const Mac& m) {
+    for (uint8_t b : m)
+        if (b) return false;
+    return true;
+}
+
+// ---------------------------------------------------------------------------
+// Robot
+// ---------------------------------------------------------------------------
+
+int64_t Robot::ms_since_heard() const {
+    if (!last_rx_us_) return -1;
+    return (esp_timer_get_time() - last_rx_us_) / 1000;
+}
+
+bool Robot::online(int64_t within_ms) const {
+    const int64_t ms = ms_since_heard();
+    return ms >= 0 && ms <= within_ms;
+}
+
+bool Robot::send(const cJSON* packet) {
+    if (!configured()) return false;
+    char* text = cJSON_PrintUnformatted(packet);
+    if (!text) return false;
+    const bool ok = Link::get().send_raw(mac_, text);
+    ESP_LOGI(TAG, "-> %s %s%s", name_.c_str(), text, ok ? "" : "  (FAILED)");
+    cJSON_free(text);
+    return ok;
+}
+
+bool Robot::send_type(const char* type, cJSON* extra) {
+    // "type" first, as the old URC sent it, then any extra fields (moved over).
+    cJSON* obj = cJSON_CreateObject();
+    cJSON_AddStringToObject(obj, "type", type);
+    if (extra) {
+        while (extra->child) {
+            cJSON* item = cJSON_DetachItemViaPointer(extra, extra->child);
+            cJSON_AddItemToObject(obj, item->string, item);
+        }
+        cJSON_Delete(extra);
+    }
+    const bool ok = send(obj);
+    cJSON_Delete(obj);
+    return ok;
+}
+
+void Robot::apply(const cJSON* p, int rssi) {
+    last_rx_us_ = esp_timer_get_time();
+    rssi_ = rssi;
+    ++packets_;
+    t_.has_volts |= get_number(p, "rv", t_.volts);
+    t_.has_heading |= get_number(p, "heading", t_.heading);
+    t_.has_pos |= get_point(p, "pos", t_.x, t_.y);
+    t_.has_target |= get_point(p, "t_pos", t_.tx, t_.ty);
+    get_string(p, "t_name", t_.target_name);
+    get_string(p, "nav", t_.nav);
+    get_string(p, "state", t_.state);
+    t_.has_obstacle |= get_int(p, "obstacle", t_.obstacle);
+    if (get_int(p, "gps_sc", t_.gps_sats)) t_.has_gps = true;
+    if (get_int(p, "gps_sf", t_.gps_fix)) t_.has_gps = true;
+    float pp, pi, pd;
+    if (get_number(p, "pid_p", pp) && get_number(p, "pid_i", pi) && get_number(p, "pid_d", pd)) {
+        t_.has_pid = true;
+        t_.pid_p = pp;
+        t_.pid_i = pi;
+        t_.pid_d = pd;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Link
+// ---------------------------------------------------------------------------
+
+Link& Link::get() {
+    static Link l;
+    return l;
+}
+
+esp_err_t Link::start(uint8_t channel) {
+    if (started_) return ESP_OK;
+    s_rx = xQueueCreate(kQueueDepth, sizeof(RxPacket));
+    if (!s_rx) return ESP_ERR_NO_MEM;
+
+    esp_err_t err;
+    if ((err = esp_netif_init()) != ESP_OK) return err;
+    err = esp_event_loop_create_default();
+    if (err != ESP_OK && err != ESP_ERR_INVALID_STATE) return err;  // may already exist
+
+    wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
+    if ((err = esp_wifi_init(&cfg)) != ESP_OK) return err;
+    esp_wifi_set_storage(WIFI_STORAGE_RAM);
+    if ((err = esp_wifi_set_mode(WIFI_MODE_STA)) != ESP_OK) return err;
+    if ((err = esp_wifi_start()) != ESP_OK) return err;
+    if ((err = esp_wifi_set_channel(channel, WIFI_SECOND_CHAN_NONE)) != ESP_OK) return err;
+
+    if ((err = esp_now_init()) != ESP_OK) return err;
+    if ((err = esp_now_register_recv_cb(on_recv)) != ESP_OK) return err;
+    if ((err = esp_now_register_send_cb(on_sent)) != ESP_OK) return err;
+
+    esp_read_mac(own_mac_.data(), ESP_MAC_WIFI_STA);
+    started_ = true;
+    ESP_LOGI(TAG, "ESP-NOW up on channel %u, URC MAC %s", channel, to_string(own_mac_).c_str());
+
+    for (auto& r : robots_) {  // robots registered before start()
+        if (!r->configured() || esp_now_is_peer_exist(r->mac().data())) continue;
+        esp_now_peer_info_t peer;
+        std::memset(&peer, 0, sizeof(peer));
+        std::memcpy(peer.peer_addr, r->mac().data(), 6);
+        peer.channel = 0;  // current channel
+        peer.ifidx = WIFI_IF_STA;
+        peer.encrypt = false;
+        esp_now_add_peer(&peer);
+    }
+    return ESP_OK;
+}
+
+Robot& Link::add_robot(const std::string& name, const Mac& mac) {
+    robots_.push_back(std::make_unique<Robot>(name, mac));
+    Robot& r = *robots_.back();
+    if (!r.configured()) {
+        ESP_LOGW(TAG, "%s has no MAC configured (main/secrets.h)", name.c_str());
+    } else if (started_ && !esp_now_is_peer_exist(mac.data())) {
+        esp_now_peer_info_t peer;
+        std::memset(&peer, 0, sizeof(peer));
+        std::memcpy(peer.peer_addr, mac.data(), 6);
+        peer.ifidx = WIFI_IF_STA;
+        esp_now_add_peer(&peer);
+    }
+    ESP_LOGI(TAG, "robot %s at %s", name.c_str(), to_string(mac).c_str());
+    return r;
+}
+
+Robot* Link::find(const std::string& name) {
+    for (auto& r : robots_)
+        if (r->name() == name) return r.get();
+    return nullptr;
+}
+
+bool Link::send_raw(const Mac& mac, const char* json) {
+    if (!started_) return false;
+    const size_t len = std::strlen(json);
+    if (len > ESP_NOW_MAX_DATA_LEN) {
+        ESP_LOGW(TAG, "packet too long (%u bytes)", unsigned(len));
+        return false;
+    }
+    const esp_err_t err = esp_now_send(mac.data(), reinterpret_cast<const uint8_t*>(json), len);
+    if (err != ESP_OK) ESP_LOGW(TAG, "esp_now_send: %s", esp_err_to_name(err));
+    return err == ESP_OK;
+}
+
+void Link::poll() {
+    if (!s_rx) return;
+    dropped_ = s_dropped;
+    if (s_tx_ok != tx_ok_ || s_tx_fail != tx_fail_) {
+        if (s_tx_fail != tx_fail_) ESP_LOGW(TAG, "send not acked (%u ok, %u failed)", unsigned(s_tx_ok), unsigned(s_tx_fail));
+        else ESP_LOGI(TAG, "send acked (%u ok, %u failed)", unsigned(s_tx_ok), unsigned(s_tx_fail));
+        tx_ok_ = s_tx_ok;
+        tx_fail_ = s_tx_fail;
+    }
+    RxPacket p;
+    while (xQueueReceive(s_rx, &p, 0) == pdTRUE) {
+        cJSON* packet = cJSON_ParseWithLength(p.data, p.len);
+        if (!packet || !cJSON_IsObject(packet)) {
+            ESP_LOGW(TAG, "<- %s: not a JSON object: %.40s", to_string(p.mac).c_str(), p.data);
+            cJSON_Delete(packet);
+            continue;
+        }
+        bool known = false;
+        for (auto& r : robots_) {
+            if (r->mac() != p.mac) continue;
+            known = true;
+            if (!r->online(5000)) {
+                ESP_LOGI(TAG, "<- %s %s (%d dBm)", r->name().c_str(), r->packets() ? "back" : "first packet",
+                         p.rssi);
+            }
+            r->apply(packet, p.rssi);
+            for (auto& [id, fn] : listeners_) fn(*r, packet);
+        }
+        if (!known) ESP_LOGD(TAG, "<- unknown %s: %.60s", to_string(p.mac).c_str(), p.data);
+        cJSON_Delete(packet);
+    }
+}
+
+int Link::subscribe(Listener fn) {
+    listeners_.emplace_back(next_listener_, std::move(fn));
+    return next_listener_++;
+}
+
+void Link::unsubscribe(int id) {
+    for (auto it = listeners_.begin(); it != listeners_.end(); ++it) {
+        if (it->first == id) {
+            listeners_.erase(it);
+            return;
+        }
+    }
+}
+
+}  // namespace comms
