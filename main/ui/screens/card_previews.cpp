@@ -121,7 +121,7 @@ CardPreview servo_ring(comms::Robot& robot, int count) {
         for (int i = 0; i < count; ++i) {
             const float a = i * step;
             const bool hot = t.has_hottest && t.hottest_id == i + 1;
-            p.arc(c, 106, 16, a - step * 0.42f, a + step * 0.42f, hot ? temp_color(t.hottest_c) : lv_color_hex(0x26A69A),
+            p.arc(c, 106, 16, a - step * 0.42f, a + step * 0.42f, hot ? temp_color(t.hottest_c) : palette().scroll,
                   hot ? LV_OPA_COVER : LV_OPA_50);
         }
         char buf[8];

@@ -217,7 +217,7 @@ private:
         overlay_ = lv_obj_create(scr);
         lv_obj_remove_style_all(overlay_);
         lv_obj_set_size(overlay_, 480, 480);
-        lv_obj_set_style_bg_color(overlay_, lv_color_black(), 0);
+        lv_obj_set_style_bg_color(overlay_, pal.background, 0);
         lv_obj_set_style_bg_opa(overlay_, LV_OPA_70, 0);
         lv_obj_set_clickable(overlay_, false);
 
@@ -232,7 +232,7 @@ private:
         lv_obj_set_style_radius(ring, LV_RADIUS_CIRCLE, 0);
         lv_obj_set_style_border_width(ring, 4, 0);
         lv_obj_set_style_border_color(ring, pal.good, 0);
-        lv_obj_set_style_bg_color(ring, lv_color_hex(0x0F1A12), 0);
+        lv_obj_set_style_bg_color(ring, mix(kConeBg, pal.good, 0.08f), 0);
         lv_obj_set_style_bg_opa(ring, LV_OPA_COVER, 0);
         lv_obj_set_clickable(ring, false);
         lv_obj_t* play = make_label(ring, &lv_font_montserrat_48, pal.good);
@@ -282,7 +282,7 @@ protected:
         target_ = make_label(scr, &lv_font_montserrat_14, pal.title);
         for (auto& l : range_labels_) {
             l = make_label(scr, &lv_font_montserrat_14, pal.good);
-            lv_obj_set_style_bg_color(l, lv_color_black(), 0);
+            lv_obj_set_style_bg_color(l, pal.background, 0);
             lv_obj_set_style_bg_opa(l, LV_OPA_50, 0);
             lv_obj_set_style_radius(l, 4, 0);
             lv_obj_set_style_pad_hor(l, 3, 0);
@@ -365,7 +365,7 @@ protected:
         lv_label_set_text_fmt(status_, "%s   %02d:%02d", paused ? "PAUSED" : "RUNNING", int(s / 60), int(s % 60));
         lv_obj_set_style_text_color(status_, col, 0);
         lv_obj_set_style_border_color(pill_, col, 0);
-        lv_obj_set_style_bg_color(pill_, lv_color_mix(col, lv_color_black(), 28), 0);
+        lv_obj_set_style_bg_color(pill_, lv_color_mix(col, palette().background, 28), 0);
 
         // Power and link.
         char rv[24] = "--";

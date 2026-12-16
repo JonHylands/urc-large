@@ -37,9 +37,16 @@ Handoff notes for the next session. Delete or update as things get done.
 - Still open:
   - The leaf windows (run, sensors, diagnostics) are still flat black. Jon wants to try the
     gradient on them.
-  - The card, mission card and Roz screens use fixed dark-design colours (`draw::kText`, `kDim`,
-    `kConeBg`...), not the theme, so in Modern Light their text is unreadable. Next: take
-    these from the theme.
+  - The instrument colours now come from the theme. These are new, optional theme keys: `text`, `dim`,
+    `panel`, `panel_edge`, `ring`, `tick`, `tick_minor` and `grid`. A theme that leaves them out
+    gets a dark or a light set to match its background. `draw::kText` etc. are references
+    into the live palette. On the board, Modern Light is now readable everywhere.
+  - Modern Light needs better colours (Jon: "that can wait"). What stood out: the theme's yellow
+    `warning_label` ("waiting for Roz...", "swipe up and hold to end") is hard to read on white, the
+    run screen's map readouts are very pale, and the doubled gradient makes the bottom fairly grey.
+  - Jon will photograph each robot in a light box, so the robot pages can be cut-outs on the
+    themed backdrop instead of photos of rooms. Plan: a tools/ script that removes the light-box
+    background and writes 480x480 images with alpha (about 690 KB each in PSRAM).
   - The Crawler's orange tint looks olive at double strength. Maybe tint warm accents less.
 - Desktop builds: ESP-IDF v5.5.7 at `~/esp/esp-idf`, `idf.py -B build-desktop`. The URC is on
   `/dev/ttyACM1` there, the GEEK on ACM0 (`tools/urc_console.py` defaults to ACM0).

@@ -14,6 +14,15 @@
 //     }
 //   }
 //
+// The instrument-style screens (menu cards, Roz's screens) also use these
+// optional colours; a theme that leaves them out gets a dark or a light set
+// to match its background (see theme.cpp):
+//
+//     "text": [236, 239, 241],     "dim": [138, 155, 163],
+//     "panel": [14, 26, 31],       "panel_edge": [34, 52, 59],
+//     "ring": [28, 37, 41],        "tick": [176, 190, 197],
+//     "tick_minor": [84, 110, 122], "grid": [18, 32, 38]
+//
 // Missing colours fall back to modern_dark's. Optional "dark": true/false
 // picks LVGL's base widget styling; by default it follows the background's
 // brightness. The chosen theme is saved in NVS and restored at boot.
@@ -36,6 +45,15 @@ struct Palette {
     lv_color_t button;
     lv_color_t list;
     lv_color_t scroll;
+    // Instrument screens:
+    lv_color_t text;        // labels and readouts
+    lv_color_t dim;         // captions, units, hints
+    lv_color_t panel;       // dial faces, cone backgrounds, panels
+    lv_color_t panel_edge;  // their edges, empty bars
+    lv_color_t ring;        // a dial's rim
+    lv_color_t tick;        // major ticks
+    lv_color_t tick_minor;  // minor ticks
+    lv_color_t grid;        // map grids
 };
 
 struct Theme {
@@ -48,6 +66,8 @@ struct Theme {
 size_t theme_count();
 const Theme& theme(size_t index);
 const Theme& current_theme();
+// The current theme's colours. Always the same object, updated in place by
+// set_theme(), so references to its fields stay valid (ui/draw.h's k*).
 const Palette& palette();
 
 // Read theme-*.json from `dir` (falling back to a built-in modern_dark if

@@ -30,9 +30,6 @@ const lv_color_t kBracket = lv_color_hex(0xC9D2D7);
 const lv_color_t kPlate = lv_color_hex(0x7D8A92);
 const lv_color_t kShell = lv_color_hex(0xA3AEB5);
 const lv_color_t kShellEdge = lv_color_hex(0x5B6870);
-const lv_color_t kPanel = lv_color_hex(0x0E1A1F);
-const lv_color_t kButton = lv_color_hex(0x607D8B);
-const lv_color_t kButtonOff = lv_color_hex(0x263238);
 
 bool get_numbers(const cJSON* obj, const char* key, float* out, int n) {
     const cJSON* a = cJSON_GetObjectItemCaseSensitive(obj, key);
@@ -78,12 +75,12 @@ lv_obj_t* make_button(lv_obj_t* scr, const char* text, int32_t w, int32_t h, int
     lv_obj_set_size(b, w, h);
     lv_obj_align(b, LV_ALIGN_TOP_MID, 0, y);
     lv_obj_set_style_radius(b, 12, 0);
-    lv_obj_set_style_bg_color(b, kButton, 0);
+    lv_obj_set_style_bg_color(b, palette().button, 0);
     lv_obj_set_style_bg_opa(b, LV_OPA_COVER, 0);
-    lv_obj_set_style_bg_color(b, lv_color_lighten(kButton, 40), LV_STATE_PRESSED);
-    lv_obj_set_style_bg_color(b, kButtonOff, LV_STATE_DISABLED);
+    lv_obj_set_style_bg_color(b, lv_color_lighten(palette().button, 40), LV_STATE_PRESSED);
+    lv_obj_set_style_bg_color(b, kConeBgEdge, LV_STATE_DISABLED);
     lv_obj_set_style_text_color(b, lv_color_white(), 0);
-    lv_obj_set_style_text_color(b, kButton, LV_STATE_DISABLED);
+    lv_obj_set_style_text_color(b, palette().button, LV_STATE_DISABLED);
     lv_obj_t* l = lv_label_create(b);  // inherits the button's text colour
     lv_obj_set_style_text_font(l, &lv_font_montserrat_20, 0);
     lv_label_set_text(l, text);
@@ -412,7 +409,7 @@ private:
             const int32_t y = kTop + i * kRow;
             lv_draw_rect_dsc_t d;
             lv_draw_rect_dsc_init(&d);
-            d.bg_color = kPanel;
+            d.bg_color = kConeBg;
             d.radius = 4;
             const lv_point_t a = p.at({kX0, y}), b = p.at({kX1, y + kH});
             const lv_area_t area = {a.x, a.y, b.x, b.y};
@@ -680,7 +677,7 @@ private:
         if (s().has_volts && s().volts > kMin) {
             p.arc(kG, kR + 9, 18, -120, angle(s().volts), volts_color(s().volts), LV_OPA_COVER, true);
         }
-        p.disc(kLamp, 30, kPanel, LV_OPA_COVER, 3, kButton);
+        p.disc(kLamp, 30, kConeBg, LV_OPA_COVER, 3, palette().button);
         p.disc(kLamp, 18, s().has_button && s().button ? pal.title : kRing);
     }
 
@@ -834,7 +831,7 @@ protected:
             lv_obj_set_style_radius(d, LV_RADIUS_CIRCLE, 0);
             lv_obj_set_style_border_width(d, 2, 0);
             lv_obj_set_style_border_color(d, pal.good, 0);
-            lv_obj_set_style_bg_color(d, i == 0 ? pal.good : lv_color_black(), 0);
+            lv_obj_set_style_bg_color(d, i == 0 ? pal.good : kConeBg, 0);
             lv_obj_set_style_bg_opa(d, LV_OPA_COVER, 0);
             lv_obj_set_pos(d, i == 0 ? 152 : 258, 359);
             lv_obj_t* t = make_label(scr, &lv_font_montserrat_14, kDim);
@@ -953,7 +950,7 @@ private:
         const auto dot = [&](int id, Vec at) {
             const lv_color_t col = sv.has ? temp_color(sv.temp[id - 1]) : kDim;
             const bool on = sv.has && sv.torque[id - 1];
-            p.disc(screen(at), 7, on ? col : lv_color_black(), LV_OPA_COVER, 3, col);
+            p.disc(screen(at), 7, on ? col : kConeBg, LV_OPA_COVER, 3, col);
         };
         for (int i = 0; i < 4; ++i) {
             const Vec h = pose_.hip[i], f = pose_.foot[i];

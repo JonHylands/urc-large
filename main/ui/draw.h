@@ -7,18 +7,21 @@
 #include <cmath>
 
 #include "lvgl.h"
+#include "ui/theme.h"
 
 namespace ui::draw {
 
-// Design colours not in the theme palette.
-inline const lv_color_t kRing = lv_color_hex(0x1C2529);
-inline const lv_color_t kTickMajor = lv_color_hex(0xB0BEC5);
-inline const lv_color_t kTickMinor = lv_color_hex(0x546E7A);
-inline const lv_color_t kConeBg = lv_color_hex(0x0E1A1F);
-inline const lv_color_t kConeBgEdge = lv_color_hex(0x22343B);
-inline const lv_color_t kDim = lv_color_hex(0x8A9BA3);
-inline const lv_color_t kText = lv_color_hex(0xECEFF1);
-inline const lv_color_t kGrid = lv_color_hex(0x122026);
+// The instrument look's colours, from the theme (ui/theme.h). References
+// into the live palette, so they follow a theme change; screens built
+// after it pick up the new values.
+inline const lv_color_t& kText = palette().text;
+inline const lv_color_t& kDim = palette().dim;
+inline const lv_color_t& kConeBg = palette().panel;
+inline const lv_color_t& kConeBgEdge = palette().panel_edge;
+inline const lv_color_t& kRing = palette().ring;
+inline const lv_color_t& kTickMajor = palette().tick;
+inline const lv_color_t& kTickMinor = palette().tick_minor;
+inline const lv_color_t& kGrid = palette().grid;
 
 inline constexpr float kDegToRad = float(M_PI) / 180.0f;
 
@@ -28,8 +31,11 @@ inline lv_color_t mix(lv_color_t a, lv_color_t b, float f) {
     return lv_color_make(ch(a.red, b.red), ch(a.green, b.green), ch(a.blue, b.blue));
 }
 
-// An accent lightened for text on the dark panels (the cards' status lines).
-inline lv_color_t tint(lv_color_t accent) { return mix(accent, lv_color_white(), 0.4f); }
+// An accent made easier to read as text on the theme's background: lighter
+// on dark themes, darker on light ones (the cards' status lines).
+inline lv_color_t tint(lv_color_t accent) {
+    return current_theme().dark ? mix(accent, lv_color_white(), 0.4f) : mix(accent, lv_color_black(), 0.3f);
+}
 
 // Screen point at `angle` degrees (0 = up, clockwise) and `r` px from `o`.
 inline lv_point_t polar(lv_point_t o, float angle, float r) {

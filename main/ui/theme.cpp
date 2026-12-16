@@ -24,28 +24,52 @@ constexpr const char* kPrefix = "theme-";
 constexpr const char* kSuffix = ".json";
 constexpr size_t kMaxFileBytes = 4096;
 
+// The instrument colours for a theme that doesn't set them.
+void default_instrument_colors(Palette& p, bool dark) {
+    if (dark) {
+        p.text = lv_color_hex(0xECEFF1);
+        p.dim = lv_color_hex(0x8A9BA3);
+        p.panel = lv_color_hex(0x0E1A1F);
+        p.panel_edge = lv_color_hex(0x22343B);
+        p.ring = lv_color_hex(0x1C2529);
+        p.tick = lv_color_hex(0xB0BEC5);
+        p.tick_minor = lv_color_hex(0x546E7A);
+        p.grid = lv_color_hex(0x122026);
+    } else {
+        p.text = lv_color_hex(0x263238);
+        p.dim = lv_color_hex(0x546E7A);
+        p.panel = lv_color_hex(0xECEFF1);
+        p.panel_edge = lv_color_hex(0xCFD8DC);
+        p.ring = lv_color_hex(0xB0BEC5);
+        p.tick = lv_color_hex(0x455A64);
+        p.tick_minor = lv_color_hex(0x90A4AE);
+        p.grid = lv_color_hex(0xDDE3E6);
+    }
+}
+
 // Used when no theme files load, and for any colour a file leaves out.
-Theme builtin_dark() {
+Theme builtin() {
     Theme t;
     t.id = "modern_dark";
     t.label = "MODERN DARK";
     t.dark = true;
-    t.palette = Palette{
-        lv_color_make(0, 0, 0),        // background
-        lv_color_make(255, 235, 59),   // title
-        lv_color_make(0, 188, 212),    // label
-        lv_color_make(76, 175, 80),    // good
-        lv_color_make(255, 193, 7),    // warning
-        lv_color_make(244, 67, 54),    // alert
-        lv_color_make(96, 125, 139),   // button
-        lv_color_make(96, 125, 139),   // list
-        lv_color_make(0, 150, 136),    // scroll
-    };
+    Palette& p = t.palette;
+    p.background = lv_color_make(0, 0, 0);
+    p.title = lv_color_make(255, 235, 59);
+    p.label = lv_color_make(0, 188, 212);
+    p.good = lv_color_make(76, 175, 80);
+    p.warning = lv_color_make(255, 193, 7);
+    p.alert = lv_color_make(244, 67, 54);
+    p.button = lv_color_make(96, 125, 139);
+    p.list = lv_color_make(96, 125, 139);
+    p.scroll = lv_color_make(0, 150, 136);
+    default_instrument_colors(p, true);
     return t;
 }
 
 std::vector<Theme> s_themes;
 size_t s_current = 0;
+Palette s_live = builtin().palette;  // what palette() returns: the current theme's, copied
 
 bool ends_with(const std::string& s, const char* suffix) {
     const size_t n = std::strlen(suffix);
@@ -90,7 +114,7 @@ bool load_file(const std::string& path, const std::string& id, Theme& out) {
         return false;
     }
 
-    out = builtin_dark();
+    out = builtin();
     out.id = id;
     const cJSON* name = cJSON_GetObjectItemCaseSensitive(root, "name");
     out.label = make_label(cJSON_IsString(name) ? name->valuestring : id);
@@ -119,6 +143,15 @@ bool load_file(const std::string& path, const std::string& id, Theme& out) {
         const lv_color_t bg = out.palette.background;
         out.dark = (bg.red * 299 + bg.green * 587 + bg.blue * 114) / 1000 < 128;
     }
+
+    // Optional instrument colours: default to the dark or light set.
+    default_instrument_colors(out.palette, out.dark);
+    static constexpr Role kOptional[] = {
+        {"text", &Palette::text},       {"dim", &Palette::dim},   {"panel", &Palette::panel},
+        {"panel_edge", &Palette::panel_edge}, {"ring", &Palette::ring}, {"tick", &Palette::tick},
+        {"tick_minor", &Palette::tick_minor}, {"grid", &Palette::grid},
+    };
+    for (const Role& r : kOptional) read_color(colors, r.key, out.palette.*r.field);
     cJSON_Delete(root);
     return true;
 }
@@ -147,10 +180,7 @@ size_t theme_count() { return s_themes.size(); }
 const Theme& theme(size_t index) { return s_themes[index]; }
 const Theme& current_theme() { return s_themes[s_current]; }
 
-const Palette& palette() {
-    static const Theme fallback = builtin_dark();
-    return s_themes.empty() ? fallback.palette : s_themes[s_current].palette;
-}
+const Palette& palette() { return s_live; }
 
 void load_themes(const char* dir) {
     s_themes.clear();
@@ -171,7 +201,7 @@ void load_themes(const char* dir) {
     }
     if (s_themes.empty()) {
         ESP_LOGW(TAG, "no theme files; using built-in modern_dark");
-        s_themes.push_back(builtin_dark());
+        s_themes.push_back(builtin());
     }
     std::sort(s_themes.begin(), s_themes.end(), [](const Theme& a, const Theme& b) { return a.id < b.id; });
 
@@ -189,6 +219,7 @@ void load_themes(const char* dir) {
         if (s_themes[i].id == wanted) s_current = i;
     }
     ESP_LOGI(TAG, "%u theme(s); using %s", unsigned(s_themes.size()), s_themes[s_current].id.c_str());
+    s_live = s_themes[s_current].palette;
     apply_lvgl_base_theme();
 }
 
@@ -196,6 +227,7 @@ void set_theme(size_t index) {
     if (index >= s_themes.size() || index == s_current) return;
     s_current = index;
     ESP_LOGI(TAG, "switching to %s", s_themes[s_current].id.c_str());
+    s_live = s_themes[s_current].palette;
     apply_lvgl_base_theme();
     save();
 }
