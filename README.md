@@ -14,8 +14,11 @@ Working so far:
 - **Admin, themes and diagnostics:** themes come from JSON files; diagnostics covers touch, colour, backlight, buzzer, battery and memory.
 - **Robots:** a photo page for each robot and its menu.
 - **Missions:** a run screen that shows live telemetry over ESP-NOW and sends the old URC's mission commands.
+- **Roz:** its own run screens (radar, map, body; tap to pause, swipe up and hold to end) and a
+  SENSORS screen: ranges, range history, IMU, flow, power and button, and servos (Roz drawn in its
+  real pose, temperatures, torque on/off). The packets are listed in `components/comms/include/comms/link.h`.
 
-Not ported yet: PID, sensors, motors, servos and the Crawler's cone map.
+Not ported yet: PID, the other robots' sensors, motors, Roz's SERVOS menu and the Crawler's cone map.
 
 ## Robot link
 
@@ -26,6 +29,17 @@ To test without a robot, use an ESP32-S3-GEEK running `peer/geek_bridge.py` as i
     python3 tools/robot_sim.py pendu      # or roz, crawler
 
 `tools/robot_sim.py` plays the robot: it sends telemetry and answers mission and PID commands.
+Its Roz also serves the SENSORS screen.
+
+## Dev console
+
+`main/devconsole.cpp` listens on the USB serial port. `tools/urc_console.py` uses it to take
+screenshots, send taps, swipes and holds, and inject packets as if a robot had sent them (`rx`).
+This lets you test screens without a robot:
+
+    python3 tools/urc_console.py snap shot.png
+    python3 tools/urc_console.py do "tap 240 200" "sleep 1" "snap a.png"
+    python3 tools/urc_console.py rx ROZ '{"type":"sensors","rv":11.6}'
 
 ## Build
 
@@ -53,7 +67,8 @@ main/robots.*       The robot list: photos, MACs, menus, missions
 main/lvgl_port.*    LVGL glue: direct-mode double buffering, vsync-synced swaps, touch indev, task + lock
 main/ui/            Themes, images, nav framework (nav/), windows (screens/)
 data/               Files for the storage partition (theme-*.json)
-assets/, tools/     Robot photos, the script that crops them, robot simulator
+assets/, tools/     Robot photos and the script that crops them, the top-down Roz drawings
+                    (make_roz_topdown.py), robot simulator, dev console client
 peer/               GEEK ESP-NOW bridge for the simulator
 docs/hardware.md    Pin map, timings and board gotchas
 docs/porting-plan.md  What the old URC does and how it maps to this codebase

@@ -6,6 +6,7 @@
     python3 tools/urc_console.py swipe 470 240 300 240 200   # right edge -> next window
     python3 tools/urc_console.py hold 240 470 240 330 200 1300   # swipe up and hold
     python3 tools/urc_console.py log 10                    # print the board's log for 10 s
+    python3 tools/urc_console.py rx ROZ '{"rv":11.6}'      # as if ROZ had sent it
     python3 tools/urc_console.py do "tap 240 240" "sleep 1" "snap a.png"   # several in a row
 
 Opening the port doesn't reset the board. Needs pyserial (and Pillow for snap).
@@ -82,6 +83,8 @@ def run(port, words):
         log(port, float(words[1]) if len(words) > 1 else 5)
     elif op == 'sleep':
         time.sleep(float(words[1]))
+    elif op == 'rx':
+        command(port, ' '.join(words), timeout=2)
     elif op in ('tap', 'swipe', 'hold'):
         command(port, ' '.join(words), timeout=10)
     else:

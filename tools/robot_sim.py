@@ -13,6 +13,8 @@ mm, heading in degrees with 0 along +x and increasing toward +y, telemetry at
 10 Hz and only while running. It walks a pretend room with a few posts, so
 its five range sensors (and the URC's radar) have something to see. Besides
 Roz's real keys it sends the ones URC-LARGE proposes: rng, att, ht, ps, lt.
+Between missions it serves the SENSORS screen (SENSORS-START/STOP, TORQUE),
+lying down with its legs, head and tail being moved by hand.
 
 Needs pyserial. Ctrl-C to stop.
 """
@@ -159,11 +161,19 @@ def ray(x, y, ang_deg):
 class Roz(Robot):
     sends_when_paused = False  # Roz's loop only sends telemetry while running
 
+    # Roz.LYING_POSE (robot.py), servo ids 1..16: where it waits between missions.
+    LYING = (773, 225, 254, 790, 237, 785, 299, 782, 241, 781, 249, 772, 744, 298, 321, 468)
+    POSE_IDS = (1, 2, 7, 8, 13, 14, 15)   # coxas, head yaw, tail base, tail end
+
     def __init__(self, name):
         super().__init__(name)
         self.reset()
         self.temp = 38.0
         self.phase = 0.0
+        self.sensors = False              # the URC's SENSORS screen is open
+        self.torque = False               # lying down: relaxed
+        self.next_sensors = self.next_servos = 0.0
+        self.t0 = time.monotonic()
 
     def reset(self):
         self.x = self.y = 0.0
@@ -187,8 +197,45 @@ class Roz(Robot):
             self.running = False
             self.nav = "Finished"
             print("   mission ended")
+        elif kind in ("SENSORS-START", "SENSORS-STOP"):
+            self.sensors = kind == "SENSORS-START"
+            print(f"   sensors screen {'open' if self.sensors else 'closed'}")
+        elif kind == "TORQUE":
+            self.torque = bool(packet.get("on"))
+            print(f"   torque {'on' if self.torque else 'off'}")
         else:
             super().handle(packet, send)
+
+    def side_packets(self, now):
+        """Packets for the SENSORS screen (between missions): sensors at 10 Hz, servos at 2 Hz.
+        Lying still in Roz.LYING_POSE, with someone gently moving it by hand (unless torque is
+        on): the front-left leg swings about 10 degrees and the head about 15."""
+        if not self.sensors or self.running:
+            return []
+        out = []
+        t = now - self.t0
+        if now >= self.next_sensors:
+            self.next_sensors = now + 0.1
+            hx, hy = self.head()
+            rng = [min(RANGE_MAX, ray(hx, hy, self.heading + a)) for a in SENSORS]
+            pose = [self.LYING[i - 1] for i in self.POSE_IDS]
+            if not self.torque:
+                pose[0] += int(35 * math.sin(t * 0.5))
+                pose[4] += int(50 * math.sin(t * 0.3))
+            out.append({"type": "sensors", "rng": [round(r) for r in rng],
+                        "raw": [round(min(RANGE_MAX, r + random.uniform(-15, 15))) for r in rng],
+                        "imu": [-3 + random.randint(-1, 1), 1 + random.randint(-1, 1), round(self.heading) % 360],
+                        "flow": [random.randint(-2, 2) + round(4 * math.cos(t * 0.3)), random.randint(-2, 2)],
+                        "rv": round(self.volts, 1), "ps": "battery",
+                        "btn": 1 if int(t) % 15 == 0 else 0, "pose": pose})
+        # Never both at once: the GEEK's USB input buffer can't take two packets in one burst.
+        elif now >= self.next_servos:
+            self.next_servos = now + 0.5
+            temps = [36 + (i * 7) % 9 for i in range(16)]
+            temps[10] = 52  # LR tibia runs warm
+            out.append({"type": "servos", "t": temps, "v": [round(self.volts * 10) - (i % 2) for i in range(16)],
+                        "q": [1 if self.torque else 0] * 16})
+        return out
 
     def head(self):
         h = math.radians(self.heading)
@@ -301,6 +348,8 @@ def main():
                 if robot.sends_when_paused or (robot.running and not robot.paused):
                     send(robot.telemetry())
                 next_tx = now + period
+            for packet in getattr(robot, "side_packets", lambda now: [])(now):
+                send(packet)
             time.sleep(0.005)
     except KeyboardInterrupt:
         print()

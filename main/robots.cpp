@@ -8,6 +8,7 @@
 #include "ui/images.h"
 #include "ui/screens/mission_windows.h"
 #include "ui/screens/roz_run.h"
+#include "ui/screens/roz_sensors.h"
 #include "ui/screens/robot_windows.h"
 
 #if __has_include("secrets.h")
@@ -64,7 +65,8 @@ ui::ChainPtr build_chain(board::Board& b) {
                                  [](board::Board& bd, comms::Robot& r, const std::string& m) {
                                      ui::Navigator::get().push(ui::make_roz_run(bd, r, m));
                                  }),
-                    todo("SENSORS"), todo("SERVOS")}),
+                    ui::MenuItem{"SENSORS", [&b, &roz] { ui::Navigator::get().push(ui::make_roz_sensors(b, roz)); }},
+                    todo("SERVOS")}),
             std::make_shared<RobotWindow>("TTROBOT", &ui::images::ttrobot(), lv_color_make(76, 175, 80),
                                           std::vector<ui::MenuItem>{}),
         });

@@ -10,6 +10,7 @@
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "comms/link.h"
 #include "lvgl_port.h"
 #include "mbedtls/base64.h"
 
@@ -66,6 +67,9 @@ void snap() {
         }
         std::memcpy(copy, frame, bytes);
     }
+    // Log lines from other tasks would land in the middle of the data.
+    const esp_log_level_t level = esp_log_level_get("*");
+    esp_log_level_set("*", ESP_LOG_NONE);
     char header[48];
     std::snprintf(header, sizeof(header), "\nSNAP %d %d rgb565\n", kW, kH);
     say(header);
@@ -78,6 +82,7 @@ void snap() {
         write_all(out, olen);
     }
     say("\nSNAPEND\n");
+    esp_log_level_set("*", level);
     heap_caps_free(copy);
 }
 
@@ -85,6 +90,12 @@ void handle(const std::string& line) {
     int a[6] = {};
     if (line == "snap") {
         snap();
+    } else if (line.rfind("rx ", 0) == 0) {
+        // rx ROBOT {json}: as if ROBOT had sent it
+        const size_t sp = line.find(' ', 3);
+        const bool ok = sp != std::string::npos &&
+                        comms::Link::get().inject(line.substr(3, sp - 3), line.c_str() + sp + 1);
+        say(ok ? "OK\n" : "ERR rx: unknown robot or bad packet\n");
     } else if (std::sscanf(line.c_str(), "tap %d %d", &a[0], &a[1]) == 2) {
         stroke(a[0], a[1], a[0], a[1], 0, 60);
         say("OK\n");
@@ -95,7 +106,7 @@ void handle(const std::string& line) {
         stroke(a[0], a[1], a[2], a[3], a[4], a[5]);
         say("OK\n");
     } else if (!line.empty()) {
-        say("ERR commands: snap | tap X Y | swipe X0 Y0 X1 Y1 MS | hold X0 Y0 X1 Y1 MS HOLD_MS\n");
+        say("ERR commands: snap | tap X Y | swipe X0 Y0 X1 Y1 MS | hold X0 Y0 X1 Y1 MS HOLD_MS | rx ROBOT JSON\n");
     }
 }
 
@@ -108,7 +119,7 @@ void task(void*) {
             if (buf[i] == '\n' || buf[i] == '\r') {
                 handle(line);
                 line.clear();
-            } else if (line.size() < 120) {
+            } else if (line.size() < 300) {
                 line += buf[i];
             }
         }

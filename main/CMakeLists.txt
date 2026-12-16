@@ -15,7 +15,10 @@ idf_component_register(
         "ui/screens/theme_window.cpp"
         "ui/screens/mission_windows.cpp"
         "ui/screens/roz_run.cpp"
+        "ui/screens/roz_sensors.cpp"
         "ui/images/roz_topdown.c"
+        "ui/images/roz_pose_core.c"
+        "ui/images/roz_pose_head.c"
     INCLUDE_DIRS "."
     REQUIRES board comms lvgl esp_driver_usb_serial_jtag mbedtls esp_timer esp_lcd freertos log heap nvs_flash spiffs json vfs espressif__esp_jpeg
     EMBED_FILES

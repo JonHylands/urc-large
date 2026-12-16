@@ -313,6 +313,23 @@ void Link::poll() {
     }
 }
 
+bool Link::inject(const std::string& robot, const char* json) {
+    if (!s_rx) return false;
+    const Robot* r = nullptr;
+    for (auto& each : robots_) {
+        if (each->name() == robot) r = each.get();
+    }
+    const size_t len = std::strlen(json);
+    if (!r || len == 0 || len > ESP_NOW_MAX_DATA_LEN) return false;
+    RxPacket p;
+    p.mac = r->mac();
+    p.rssi = -50;
+    p.len = int(len);
+    std::memcpy(p.data, json, len);
+    p.data[len] = '\0';
+    return xQueueSend(s_rx, &p, 0) == pdTRUE;
+}
+
 int Link::subscribe(Listener fn) {
     listeners_.emplace_back(next_listener_, std::move(fn));
     return next_listener_++;

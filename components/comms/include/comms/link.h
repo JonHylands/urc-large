@@ -13,6 +13,17 @@
 //                  rng [F,FL,FR,L,R] mm, att [pitch,roll] deg, ht [temp C, servo id],
 //                  ps power source, lt loop time ms
 //
+// Roz's SENSORS screen (between missions):
+//   URC -> robot   {"type": "SENSORS-START"}, {"type": "SENSORS-STOP"}
+//                  {"type": "TORQUE", "on": bool}       all servos
+//   robot -> URC   {"type": "sensors", rng: [F,FL,FR,L,R] averaged mm,
+//                   raw: [5] latest mm, imu: [pitch, roll, yaw] deg,
+//                   flow: [dx, dy] counts, rv, ps, btn: 0/1,
+//                   pose: [LF, RF, LR, RR coxa, head yaw, tail base, tail end]
+//                   present positions}  10 Hz
+//                  {"type": "servos", t: [16] temps C, v: [16] volts x10,
+//                   q: [16] torque 0/1}  2 Hz (servo ids 1..16)
+//
 // Packets arrive in the WiFi task and are queued; poll() (run from an LVGL
 // timer) applies them, so everything else here is used from the LVGL task.
 #pragma once
@@ -113,6 +124,10 @@ public:
     using Listener = std::function<void(Robot& robot, const cJSON* packet)>;
     int subscribe(Listener fn);
     void unsubscribe(int id);
+
+    // Development: queue `json` as if `robot` had sent it (devconsole "rx").
+    // Safe from any task. Returns false if there's no such robot or no room.
+    bool inject(const std::string& robot, const char* json);
 
     uint32_t dropped() const { return dropped_; }
     uint32_t tx_ok() const { return tx_ok_; }      // sends the peer acked
