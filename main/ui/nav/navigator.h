@@ -4,7 +4,9 @@
 //    the next one, from the left edge for the previous one (wraps around).
 //  * The Navigator holds a stack of chains, one per level. push() adds a
 //    level (a single window is a 1-window chain); swiping up from the bottom
-//    edge pops back to the level below.
+//    edge pops back to the level below. A window can ask for the swipe to be
+//    held first (Window::pop_hold_ms): a ring fills along the bottom edge,
+//    and letting go early cancels.
 //  * Screensaver: after a period with no touches the backlight goes off. The
 //    touch that wakes it is swallowed so it can't press anything.
 //
@@ -91,6 +93,10 @@ private:
     bool filter_input(lv_indev_t* indev, bool pressed, lv_point_t p);
     Edge edge_at(lv_point_t p) const;
     static void run_edge_action(void* user);
+    void begin_hold(lv_indev_t* indev, uint32_t ms);
+    void update_hold(lv_indev_t* indev);
+    void end_hold();
+    static void cancel_press(void* user);
 
     void saver_check();
     void saver_activate();
@@ -108,6 +114,15 @@ private:
     Edge pending_action_ = Edge::None;
     lv_indev_t* pending_indev_ = nullptr;
     bool swallow_until_release_ = false;
+    bool owned_ = false;  // this press started in an edge zone of a window that owns those
+
+    // Hold-to-pop
+    bool holding_ = false;
+    uint32_t hold_start_ = 0;
+    uint32_t hold_ms_ = 0;
+    lv_indev_t* hold_indev_ = nullptr;
+    lv_obj_t* hold_arc_ = nullptr;
+    lv_obj_t* hold_label_ = nullptr;
 
     // Chrome
     lv_obj_t* arc_left_ = nullptr;

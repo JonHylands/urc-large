@@ -23,8 +23,8 @@ constexpr const char* kDeg = "\xC2\xB0";  // °
 // MissionWindow
 // ---------------------------------------------------------------------------
 
-MissionWindow::MissionWindow(board::Board& b, comms::Robot& robot, std::string mission)
-    : Window(std::move(mission)), board_(b), robot_(robot) {}
+MissionWindow::MissionWindow(board::Board& b, comms::Robot& robot, std::string mission, RunAction run)
+    : Window(std::move(mission)), board_(b), robot_(robot), run_(std::move(run)) {}
 
 void MissionWindow::build(lv_obj_t* scr) {
     const auto& pal = palette();
@@ -52,7 +52,11 @@ void MissionWindow::build(lv_obj_t* scr) {
         run,
         [](lv_event_t* e) {
             auto* self = static_cast<MissionWindow*>(lv_event_get_user_data(e));
-            nav().push(std::make_shared<RunWindow>(self->board_, self->robot_, self->name()));
+            if (self->run_) {
+                self->run_(self->board_, self->robot_, self->name());
+            } else {
+                nav().push(std::make_shared<RunWindow>(self->board_, self->robot_, self->name()));
+            }
         },
         LV_EVENT_CLICKED, this);
 

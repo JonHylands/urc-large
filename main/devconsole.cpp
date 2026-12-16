@@ -1,0 +1,131 @@
+#include "devconsole.h"
+
+#include <cstdio>
+#include <cstring>
+#include <string>
+
+#include "driver/usb_serial_jtag.h"
+#include "driver/usb_serial_jtag_vfs.h"
+#include "esp_heap_caps.h"
+#include "esp_log.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "lvgl_port.h"
+#include "mbedtls/base64.h"
+
+namespace devconsole {
+
+namespace {
+
+constexpr const char* TAG = "devcon";
+constexpr int kW = 480, kH = 480;
+constexpr TickType_t kStep = pdMS_TO_TICKS(20);
+
+void write_all(const void* data, size_t len) {
+    const auto* p = static_cast<const uint8_t*>(data);
+    while (len) {
+        const int n = usb_serial_jtag_write_bytes(p, len > 256 ? 256 : len, pdMS_TO_TICKS(500));
+        if (n <= 0) return;  // host not reading
+        p += n;
+        len -= size_t(n);
+    }
+}
+
+void say(const char* text) { write_all(text, std::strlen(text)); }
+
+// Press at (x0, y0), move to (x1, y1) over `ms`, hold `hold_ms`, release.
+void stroke(int x0, int y0, int x1, int y1, int ms, int hold_ms) {
+    const int steps = ms > 0 ? ms / 20 : 0;
+    gfx::inject_touch(true, x0, y0);
+    vTaskDelay(kStep * 2);
+    for (int i = 1; i <= steps; ++i) {
+        gfx::inject_touch(true, x0 + (x1 - x0) * i / steps, y0 + (y1 - y0) * i / steps);
+        vTaskDelay(kStep);
+    }
+    if (hold_ms > 0) vTaskDelay(pdMS_TO_TICKS(hold_ms));
+    gfx::inject_touch(false, x1, y1);
+    vTaskDelay(kStep * 3);
+    gfx::stop_injecting();
+}
+
+// The current frame as base64 RGB565 (little-endian), between marker lines.
+void snap() {
+    const size_t bytes = kW * kH * 2;
+    auto* copy = static_cast<uint8_t*>(heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM));
+    if (!copy) {
+        say("ERR no memory\n");
+        return;
+    }
+    {
+        gfx::Lock lock;
+        const uint16_t* frame = gfx::last_frame();
+        if (!frame) {
+            heap_caps_free(copy);
+            say("ERR no frame yet\n");
+            return;
+        }
+        std::memcpy(copy, frame, bytes);
+    }
+    char header[48];
+    std::snprintf(header, sizeof(header), "\nSNAP %d %d rgb565\n", kW, kH);
+    say(header);
+    constexpr size_t kChunk = 57 * 64;  // multiple of 3: no padding mid-stream
+    static unsigned char out[kChunk / 3 * 4 + 4];  // too big for the task's stack
+    for (size_t off = 0; off < bytes; off += kChunk) {
+        const size_t n = bytes - off < kChunk ? bytes - off : kChunk;
+        size_t olen = 0;
+        mbedtls_base64_encode(out, sizeof(out), &olen, copy + off, n);
+        write_all(out, olen);
+    }
+    say("\nSNAPEND\n");
+    heap_caps_free(copy);
+}
+
+void handle(const std::string& line) {
+    int a[6] = {};
+    if (line == "snap") {
+        snap();
+    } else if (std::sscanf(line.c_str(), "tap %d %d", &a[0], &a[1]) == 2) {
+        stroke(a[0], a[1], a[0], a[1], 0, 60);
+        say("OK\n");
+    } else if (std::sscanf(line.c_str(), "swipe %d %d %d %d %d", &a[0], &a[1], &a[2], &a[3], &a[4]) == 5) {
+        stroke(a[0], a[1], a[2], a[3], a[4], 0);
+        say("OK\n");
+    } else if (std::sscanf(line.c_str(), "hold %d %d %d %d %d %d", &a[0], &a[1], &a[2], &a[3], &a[4], &a[5]) == 6) {
+        stroke(a[0], a[1], a[2], a[3], a[4], a[5]);
+        say("OK\n");
+    } else if (!line.empty()) {
+        say("ERR commands: snap | tap X Y | swipe X0 Y0 X1 Y1 MS | hold X0 Y0 X1 Y1 MS HOLD_MS\n");
+    }
+}
+
+void task(void*) {
+    std::string line;
+    char buf[64];
+    for (;;) {
+        const int n = usb_serial_jtag_read_bytes(buf, sizeof(buf), portMAX_DELAY);
+        for (int i = 0; i < n; ++i) {
+            if (buf[i] == '\n' || buf[i] == '\r') {
+                handle(line);
+                line.clear();
+            } else if (line.size() < 120) {
+                line += buf[i];
+            }
+        }
+    }
+}
+
+}  // namespace
+
+void start() {
+    usb_serial_jtag_driver_config_t cfg = {.tx_buffer_size = 4096, .rx_buffer_size = 512};
+    if (usb_serial_jtag_driver_install(&cfg) != ESP_OK) {
+        ESP_LOGW(TAG, "USB serial driver install failed: no dev console");
+        return;
+    }
+    usb_serial_jtag_vfs_use_driver();  // logs go through the driver too, so they don't fight it
+    xTaskCreatePinnedToCore(task, "devcon", 4096, nullptr, 2, nullptr, 0);
+    ESP_LOGI(TAG, "dev console ready (snap, tap, swipe, hold)");
+}
+
+}  // namespace devconsole

@@ -7,6 +7,7 @@
 #include "comms/link.h"
 #include "ui/images.h"
 #include "ui/screens/mission_windows.h"
+#include "ui/screens/roz_run.h"
 #include "ui/screens/robot_windows.h"
 
 #if __has_include("secrets.h")
@@ -24,9 +25,10 @@ comms::Mac mac(const uint8_t (&m)[6]) { return {m[0], m[1], m[2], m[3], m[4], m[
 
 // MISSION opens a chain of the robot's missions (swipe between them), each
 // with RUN. The chain is kept, so it reopens on the last one used.
-ui::MenuItem mission_menu(board::Board& b, comms::Robot& robot, const std::vector<std::string>& missions) {
+ui::MenuItem mission_menu(board::Board& b, comms::Robot& robot, const std::vector<std::string>& missions,
+                          ui::MissionWindow::RunAction run = nullptr) {
     std::vector<ui::WindowPtr> windows;
-    for (const auto& m : missions) windows.push_back(std::make_shared<ui::MissionWindow>(b, robot, m));
+    for (const auto& m : missions) windows.push_back(std::make_shared<ui::MissionWindow>(b, robot, m, run));
     auto chain = std::make_shared<ui::WindowChain>(robot.name() + " missions", std::move(windows));
     return {"MISSION", [chain] { ui::Navigator::get().push(chain); }};
 }
@@ -56,8 +58,13 @@ ui::ChainPtr build_chain(board::Board& b) {
                     todo("PID")}),
             std::make_shared<RobotWindow>(
                 "ROZ", &ui::images::roz(), lv_color_make(33, 150, 243),
-                std::vector<ui::MenuItem>{mission_menu(b, roz, {"Quick Trip", "Wander"}), todo("SENSORS"),
-                                          todo("SERVOS")}),
+                // Roz's missions: python/roz/navigators.py MISSIONS.
+                std::vector<ui::MenuItem>{
+                    mission_menu(b, roz, {"Wander", "Quick Trip", "Simple", "Straight", "Sidestep", "Lidar Scan"},
+                                 [](board::Board& bd, comms::Robot& r, const std::string& m) {
+                                     ui::Navigator::get().push(ui::make_roz_run(bd, r, m));
+                                 }),
+                    todo("SENSORS"), todo("SERVOS")}),
             std::make_shared<RobotWindow>("TTROBOT", &ui::images::ttrobot(), lv_color_make(76, 175, 80),
                                           std::vector<ui::MenuItem>{}),
         });

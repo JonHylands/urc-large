@@ -7,6 +7,7 @@
 //                  MISSION-ENDED on close, and holds off the screensaver.
 #pragma once
 
+#include <functional>
 #include <string>
 
 #include "board/board.h"
@@ -17,7 +18,9 @@ namespace ui {
 
 class MissionWindow : public Window {
 public:
-    MissionWindow(board::Board& b, comms::Robot& robot, std::string mission);
+    // What RUN opens. Default: the generic RunWindow.
+    using RunAction = std::function<void(board::Board&, comms::Robot&, const std::string& mission)>;
+    MissionWindow(board::Board& b, comms::Robot& robot, std::string mission, RunAction run = nullptr);
 
 protected:
     void build(lv_obj_t* screen) override;
@@ -25,6 +28,7 @@ protected:
 private:
     board::Board& board_;
     comms::Robot& robot_;
+    RunAction run_;
 };
 
 class RunWindow : public Window {

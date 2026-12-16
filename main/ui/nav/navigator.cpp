@@ -34,6 +34,7 @@ constexpr int kArcRight[2] = {330, 30};
 constexpr int kArcLeft[2] = {150, 210};
 constexpr int kArcBottom[2] = {60, 120};
 constexpr int32_t kArcWidth = 6;
+constexpr int kHoldHalfSpan = 50;  // degrees each side of 6 o'clock when full
 
 lv_obj_t* make_edge_arc(lv_obj_t* parent, const int angles[2]) {
     lv_obj_t* arc = lv_arc_create(parent);
@@ -223,6 +224,27 @@ void Navigator::build_chrome() {
     chevron_right_ = make_chevron(top, LV_SYMBOL_RIGHT, LV_ALIGN_RIGHT_MID, -14, 0);
     chevron_bottom_ = make_chevron(top, LV_SYMBOL_UP, LV_ALIGN_BOTTOM_MID, 0, -12);
 
+    hold_arc_ = lv_arc_create(top);
+    lv_obj_set_size(hold_arc_, kSize - 8, kSize - 8);
+    lv_obj_center(hold_arc_);
+    lv_obj_remove_style(hold_arc_, nullptr, LV_PART_KNOB);
+    lv_obj_set_clickable(hold_arc_, false);
+    lv_obj_set_style_arc_opa(hold_arc_, LV_OPA_TRANSP, LV_PART_MAIN);
+    lv_obj_set_style_arc_width(hold_arc_, 12, LV_PART_INDICATOR);
+    lv_obj_set_style_arc_rounded(hold_arc_, true, LV_PART_INDICATOR);
+    lv_obj_set_style_arc_color(hold_arc_, palette().warning, LV_PART_INDICATOR);
+    lv_obj_set_hidden(hold_arc_, true);
+    hold_label_ = lv_label_create(top);
+    lv_obj_set_style_text_color(hold_label_, palette().warning, 0);
+    lv_obj_set_style_text_font(hold_label_, &lv_font_montserrat_28, 0);
+    lv_obj_set_style_bg_color(hold_label_, lv_color_black(), 0);
+    lv_obj_set_style_bg_opa(hold_label_, LV_OPA_70, 0);
+    lv_obj_set_style_pad_hor(hold_label_, 14, 0);
+    lv_obj_set_style_pad_ver(hold_label_, 6, 0);
+    lv_obj_set_style_radius(hold_label_, 10, 0);
+    lv_obj_align(hold_label_, LV_ALIGN_BOTTOM_MID, 0, -96);
+    lv_obj_set_hidden(hold_label_, true);
+
     dots_ = lv_obj_create(top);
     lv_obj_remove_style_all(dots_);
     lv_obj_set_size(dots_, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
@@ -286,15 +308,23 @@ bool Navigator::filter_input(lv_indev_t* indev, bool pressed, lv_point_t p) {
         return false;
     }
     if (!pressed) {
+        if (holding_) end_hold();  // let go too soon
         tracking_ = false;
         edge_ = Edge::None;
+        owned_ = false;
         return false;
+    }
+    if (holding_) {
+        update_hold(indev);
+        return !owned_;
     }
     if (!tracking_) {
         tracking_ = true;
         start_ = p;
         edge_ = edge_at(p);
-        return true;
+        Window* w = current();
+        owned_ = edge_ != Edge::None && w && w->owns_edge_presses();
+        return !owned_;
     }
     if (edge_ != Edge::None && pending_action_ == Edge::None) {
         const int32_t dx = p.x - start_.x;
@@ -306,6 +336,13 @@ bool Navigator::filter_input(lv_indev_t* indev, bool pressed, lv_point_t p) {
             case Edge::Bottom: fire = -dy >= kTrigger && std::abs(dx) < -dy; break;
             case Edge::None:   break;
         }
+        Window* w = current();
+        if (fire && edge_ == Edge::Bottom && w && w->pop_hold_ms() > 0) {
+            edge_ = Edge::None;
+            begin_hold(indev, w->pop_hold_ms());
+            if (hold_label_) lv_label_set_text(hold_label_, w->pop_hold_hint());
+            return !owned_;
+        }
         if (fire) {
             // Act after this indev read finishes, like the old URC's
             // micropython.schedule() trick, so the finger's release can't
@@ -316,7 +353,7 @@ bool Navigator::filter_input(lv_indev_t* indev, bool pressed, lv_point_t p) {
             lv_async_call(&Navigator::run_edge_action, this);
         }
     }
-    return true;
+    return !owned_;
 }
 
 void Navigator::run_edge_action(void* user) {
@@ -335,6 +372,48 @@ void Navigator::run_edge_action(void* user) {
     }
 }
 
+void Navigator::begin_hold(lv_indev_t* indev, uint32_t ms) {
+    holding_ = true;
+    hold_start_ = lv_tick_get();
+    hold_ms_ = ms;
+    hold_indev_ = indev;
+    // The press must not end as a click on the window, whether the hold
+    // completes or not. (Not needed when the window never saw the press.)
+    if (!owned_) lv_async_call(&Navigator::cancel_press, this);
+    if (hold_arc_) {
+        lv_arc_set_angles(hold_arc_, 90, 90);
+        lv_obj_set_hidden(hold_arc_, false);
+    }
+    if (hold_label_) lv_obj_set_hidden(hold_label_, false);
+}
+
+void Navigator::update_hold(lv_indev_t* indev) {
+    const uint32_t elapsed = lv_tick_elaps(hold_start_);
+    if (elapsed >= hold_ms_) {
+        end_hold();
+        pending_action_ = Edge::Bottom;
+        pending_indev_ = indev;
+        lv_async_call(&Navigator::run_edge_action, this);
+        return;
+    }
+    const int d = static_cast<int>(kHoldHalfSpan * elapsed / hold_ms_);
+    if (hold_arc_) lv_arc_set_angles(hold_arc_, 90 - d, 90 + d);
+}
+
+void Navigator::end_hold() {
+    holding_ = false;
+    if (hold_arc_) lv_obj_set_hidden(hold_arc_, true);
+    if (hold_label_) lv_obj_set_hidden(hold_label_, true);
+}
+
+void Navigator::cancel_press(void* user) {
+    auto* self = static_cast<Navigator*>(user);
+    if (self->hold_indev_) {
+        lv_indev_reset(self->hold_indev_, nullptr);
+        lv_indev_wait_release(self->hold_indev_);
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Screensaver
 // ---------------------------------------------------------------------------
@@ -342,12 +421,12 @@ void Navigator::run_edge_action(void* user) {
 void Navigator::set_screensaver_enabled(bool enabled) {
     saver_enabled_ = enabled;
     if (!enabled && saver_active_) saver_wake();
-    if (enabled) lv_display_trigger_activity(nullptr);  // restart the countdown
+    if (enabled) lv_display_trigger_activity(lv_display_get_default());  // restart the countdown
 }
 
 void Navigator::saver_check() {
     if (!saver_enabled_ || saver_active_ || !backlight_) return;
-    if (lv_display_get_inactive_time(nullptr) >= saver_timeout_ms_) saver_activate();
+    if (lv_display_get_inactive_time(lv_display_get_default()) >= saver_timeout_ms_) saver_activate();
 }
 
 void Navigator::saver_activate() {
@@ -361,7 +440,7 @@ void Navigator::saver_activate() {
 void Navigator::saver_wake() {
     backlight_->set(saved_brightness_ ? saved_brightness_ : 70);
     saver_active_ = false;
-    lv_display_trigger_activity(nullptr);
+    lv_display_trigger_activity(lv_display_get_default());
     ESP_LOGI(TAG, "screensaver off");
     if (Window* w = current()) w->on_screensaver(false);
 }

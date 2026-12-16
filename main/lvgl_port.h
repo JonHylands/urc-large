@@ -19,6 +19,15 @@ esp_err_t start(board::Board& b);
 using InputFilter = std::function<bool(lv_indev_t* indev, bool pressed, lv_point_t point)>;
 void set_input_filter(InputFilter filter);
 
+// Development: drive the touch input from somewhere else (devconsole).
+// While injecting, the touch chip is ignored; the input filter still runs.
+void inject_touch(bool pressed, int32_t x, int32_t y);
+void stop_injecting();
+
+// The RGB565 frame most recently sent to the panel (480 x 480). Read it
+// under a Lock.
+const uint16_t* last_frame();
+
 // LVGL is not thread-safe. Any task other than the LVGL task must hold a
 // Lock while touching LVGL objects. Recursive, so nesting is fine.
 class Lock {

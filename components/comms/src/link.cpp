@@ -1,5 +1,6 @@
 #include "comms/link.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 
@@ -167,6 +168,27 @@ void Robot::apply(const cJSON* p, int rssi) {
     t_.has_obstacle |= get_int(p, "obstacle", t_.obstacle);
     if (get_int(p, "gps_sc", t_.gps_sats)) t_.has_gps = true;
     if (get_int(p, "gps_sf", t_.gps_fix)) t_.has_gps = true;
+    if (const cJSON* r = cJSON_GetObjectItemCaseSensitive(p, "rng"); cJSON_IsArray(r) && cJSON_GetArraySize(r) >= 5) {
+        bool ok = true;
+        float v[5];
+        for (int i = 0; i < 5 && ok; ++i) {
+            const cJSON* e = cJSON_GetArrayItem(r, i);
+            ok = cJSON_IsNumber(e);
+            if (ok) v[i] = static_cast<float>(e->valuedouble);
+        }
+        if (ok) {
+            std::copy(v, v + 5, t_.ranges);
+            t_.has_ranges = true;
+        }
+    }
+    t_.has_attitude |= get_point(p, "att", t_.pitch, t_.roll);
+    float hid;
+    if (get_point(p, "ht", t_.hottest_c, hid)) {
+        t_.has_hottest = true;
+        t_.hottest_id = static_cast<int>(hid);
+    }
+    get_string(p, "ps", t_.power);
+    t_.has_loop |= get_number(p, "lt", t_.loop_ms);
     float pp, pi, pd;
     if (get_number(p, "pid_p", pp) && get_number(p, "pid_i", pi) && get_number(p, "pid_d", pd)) {
         t_.has_pid = true;
@@ -268,6 +290,7 @@ void Link::poll() {
     }
     RxPacket p;
     while (xQueueReceive(s_rx, &p, 0) == pdTRUE) {
+        if (p.data[0] != '{') continue;  // keep-alives and other non-JSON (see peer/geek_bridge.py)
         cJSON* packet = cJSON_ParseWithLength(p.data, p.len);
         if (!packet || !cJSON_IsObject(packet)) {
             ESP_LOGW(TAG, "<- %s: not a JSON object: %.40s", to_string(p.mac).c_str(), p.data);

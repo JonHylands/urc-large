@@ -4,6 +4,7 @@
 
 #include "board/board.h"
 #include "comms/link.h"
+#include "devconsole.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -83,5 +84,6 @@ extern "C" void app_main() {
     // opens without a stall.
     ui::images::preload();
 
+    devconsole::start();
     ESP_LOGI(TAG, "up");
 }

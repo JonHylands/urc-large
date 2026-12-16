@@ -40,6 +40,16 @@ public:
     // window was current. Use it to pause/resume periodic work.
     virtual void on_screensaver(bool active) { (void)active; }
 
+    // How long a swipe up from the bottom must be held before this window's
+    // level pops: 0 pops at once. Run screens use it so a mission can't be
+    // ended by a stray swipe. The hint is shown while holding.
+    virtual uint32_t pop_hold_ms() const { return 0; }
+    virtual const char* pop_hold_hint() const { return "hold to go back"; }
+    // Keep presses that start in an edge zone away from this window entirely,
+    // so a swipe can never also count as a tap (for windows where a tap
+    // anywhere does something).
+    virtual bool owns_edge_presses() const { return false; }
+
 protected:
     // Create the window's widgets as children of `screen`. Called once per
     // build; the screen already has the theme background and no scrolling.

@@ -8,6 +8,12 @@ protocol: it streams telemetry and answers the URC's commands.
     python3 tools/robot_sim.py pendu            # or roz, crawler
     python3 tools/robot_sim.py pendu --port /dev/ttyACM0 --rate 5
 
+roz is modelled on the real Roz (python/roz in the Roz repo): positions in
+mm, heading in degrees with 0 along +x and increasing toward +y, telemetry at
+10 Hz and only while running. It walks a pretend room with a few posts, so
+its five range sensors (and the URC's radar) have something to see. Besides
+Roz's real keys it sends the ones URC-LARGE proposes: rng, att, ht, ps, lt.
+
 Needs pyserial. Ctrl-C to stop.
 """
 import argparse
@@ -32,6 +38,8 @@ SPEED = 0.6  # m/s when running
 
 
 class Robot:
+    sends_when_paused = True
+
     def __init__(self, name):
         self.name = name
         self.cfg = ROBOTS[name]
@@ -112,18 +120,149 @@ class Robot:
         return t
 
 
+# --------------------------------------------------------------------------
+# Roz
+# --------------------------------------------------------------------------
+
+# Pretend room, mm: walls of a 7 x 2.6 m box around the start, and some posts.
+ROOM = (-1500, -1300, 5500, 1300)            # x0, y0, x1, y1
+POSTS = [(1800, -600, 150), (2600, 700, 200), (3800, -200, 120), (900, 800, 180)]  # x, y, r
+SENSORS = [0, -45, 45, -90, 90]              # F, FL, FR, L, R: degrees, + = right
+RANGE_MAX = 1300                             # mm, the sensors' short mode
+OBSTACLE = 250                               # mm, Roz's FRONT/SIDE_SENSOR_OBSTACLE
+HEAD_AHEAD = 330                             # mm from Roz's centre to its sensors
+ROZ_SPEED = 110                              # mm/s walking
+ROZ_TURN = 35                                # deg/s
+
+
+def ray(x, y, ang_deg):
+    """Distance (mm) from (x, y) along ang_deg (Roz frame) to the first wall or post."""
+    dx, dy = math.cos(math.radians(ang_deg)), math.sin(math.radians(ang_deg))
+    best = RANGE_MAX
+    x0, y0, x1, y1 = ROOM
+    for t in ((x0 - x) / dx if dx < 0 else (x1 - x) / dx if dx > 0 else None,
+              (y0 - y) / dy if dy < 0 else (y1 - y) / dy if dy > 0 else None):
+        if t is not None and 0 < t < best:
+            best = t
+    for px, py, r in POSTS:
+        fx, fy = x - px, y - py
+        b = fx * dx + fy * dy
+        c = fx * fx + fy * fy - r * r
+        disc = b * b - c
+        if disc >= 0:
+            t = -b - math.sqrt(disc)
+            if 0 < t < best:
+                best = t
+    return best
+
+
+class Roz(Robot):
+    sends_when_paused = False  # Roz's loop only sends telemetry while running
+
+    def __init__(self, name):
+        super().__init__(name)
+        self.reset()
+        self.temp = 38.0
+        self.phase = 0.0
+
+    def reset(self):
+        self.x = self.y = 0.0
+        self.heading = 0.0
+        self.nav = "Start"
+        self.avoid_dir = 0
+        self.targets = []
+        self.ranges = [RANGE_MAX] * 5
+
+    def handle(self, packet, send):
+        kind = packet.get("type")
+        if kind == "MISSION-STARTED":
+            self.mission = packet.get("mission_name", "Wander")
+            self.running, self.paused = True, True
+            self.reset()
+            if self.mission != "Wander":
+                # Quick Trip and friends: out to an end zone 3.5 m ahead, then back
+                self.targets = [("End Zone", 3500.0, 0.0), ("Start Zone", 0.0, 0.0)]
+            print(f"   mission {self.mission!r}: waiting, paused")
+        elif kind == "MISSION-ENDED":
+            self.running = False
+            self.nav = "Finished"
+            print("   mission ended")
+        else:
+            super().handle(packet, send)
+
+    def head(self):
+        h = math.radians(self.heading)
+        return self.x + HEAD_AHEAD * math.cos(h), self.y + HEAD_AHEAD * math.sin(h)
+
+    def step(self, dt):
+        self.volts = max(10.6, self.volts - dt * 0.0004)
+        hx, hy = self.head()
+        self.ranges = [min(RANGE_MAX, ray(hx, hy, self.heading + a) + random.uniform(-8, 8)) for a in SENSORS]
+        if not self.running or self.paused:
+            return
+        self.phase += dt / 0.8 * 2 * math.pi  # 0.8 s gait cycle
+        self.temp = min(56.0, self.temp + dt * 0.02)
+        f, fl, fr, l, r = self.ranges
+        if min(f, fl, fr) < OBSTACLE or (self.nav == "Obstacle" and min(f, fl, fr) < OBSTACLE + 50):
+            if self.nav != "Obstacle":
+                self.avoid_dir = 1 if (fr + r) > (fl + l) else -1
+            self.nav = "Obstacle"
+            self.heading = (self.heading + self.avoid_dir * ROZ_TURN * 1.5 * dt) % 360
+            return
+        if self.targets:
+            name, tx, ty = self.targets[0]
+            if math.hypot(tx - self.x, ty - self.y) < 200:
+                self.targets.pop(0)
+                if not self.targets:
+                    self.nav = "Finished"
+                    self.running = False
+                    return
+                self.nav = "TurnAround"
+            want = math.degrees(math.atan2(ty - self.y, tx - self.x)) % 360
+            turn = ((want - self.heading + 540) % 360) - 180
+            self.heading = (self.heading + max(-ROZ_TURN * dt, min(ROZ_TURN * dt, turn))) % 360
+            if abs(turn) < 30:
+                self.nav = "Walking"
+        else:
+            self.nav = "Walking"
+            self.heading = (self.heading + random.uniform(-20, 20) * dt) % 360
+        h = math.radians(self.heading)
+        self.x += math.cos(h) * ROZ_SPEED * dt
+        self.y += math.sin(h) * ROZ_SPEED * dt
+
+    def telemetry(self):
+        name, tx, ty = self.targets[0] if self.targets else ("", 0.0, 0.0)
+        walking = self.running and not self.paused
+        return {
+            "heading": round(self.heading),
+            "pos": [round(self.x, 1), round(self.y, 1)],
+            "t_pos": [round(tx, 1), round(ty, 1)],
+            "t_name": name,
+            "nav": self.nav,
+            "obstacle": "-----",
+            "rv": round(self.volts, 1),
+            "rng": [round(v) for v in self.ranges],
+            "att": [round(3 * math.sin(self.phase) if walking else 0, 1),
+                    round(4 * math.sin(self.phase + 1.3) if walking else 0, 1)],
+            "ht": [round(self.temp), 7],
+            "ps": "battery",
+            "lt": round(20 + random.uniform(0, 1.5), 1),
+        }
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("robot", choices=sorted(ROBOTS))
     ap.add_argument("--port", default="/dev/ttyACM0")
-    ap.add_argument("--rate", type=float, default=5.0, help="telemetry packets per second")
+    ap.add_argument("--rate", type=float, help="telemetry packets per second (default: roz 10, others 5)")
     ap.add_argument("--quiet", action="store_true", help="don't print each telemetry packet")
     args = ap.parse_args()
 
     port = serial.Serial(args.port, 115200, timeout=0.01)
     port.reset_input_buffer()
     port.write(b"I\n")
-    robot = Robot(args.robot)
+    robot = Roz(args.robot) if args.robot == "roz" else Robot(args.robot)
+    rate = args.rate or (10.0 if args.robot == "roz" else 5.0)
 
     def send(obj):
         line = json.dumps(obj, separators=(",", ":"))
@@ -134,8 +273,8 @@ def main():
         if not args.quiet or "pid_p" in obj:
             print(f"-> {line}")
 
-    print(f"Simulating {args.robot} on {args.port} at {args.rate:g} Hz. Ctrl-C to stop.")
-    period = 1.0 / args.rate
+    print(f"Simulating {args.robot} on {args.port} at {rate:g} Hz. Ctrl-C to stop.")
+    period = 1.0 / rate
     last = next_tx = time.monotonic()
     buf = b""
     try:
@@ -159,7 +298,8 @@ def main():
             robot.step(now - last)
             last = now
             if now >= next_tx:
-                send(robot.telemetry())
+                if robot.sends_when_paused or (robot.running and not robot.paused):
+                    send(robot.telemetry())
                 next_tx = now + period
             time.sleep(0.005)
     except KeyboardInterrupt:

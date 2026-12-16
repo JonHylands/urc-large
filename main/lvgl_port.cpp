@@ -26,6 +26,14 @@ TaskHandle_t s_task = nullptr;
 esp_lcd_panel_handle_t s_panel = nullptr;
 board::Cst820* s_touch = nullptr;
 InputFilter s_filter;
+const uint16_t* s_last_frame = nullptr;
+
+struct Injected {
+    bool active = false;
+    bool pressed = false;
+    int32_t x = 0, y = 0;
+};
+Injected s_inject;  // written under the Lock, read in the LVGL task
 
 // ISR: end of a scanned-out frame. Wakes the LVGL task waiting in flush.
 IRAM_ATTR bool on_frame_done(void*) {
@@ -41,6 +49,7 @@ void flush_cb(lv_display_t* disp, const lv_area_t*, uint8_t* px_map) {
         // previous buffer has finished scanning out before LVGL reuses it.
         ulTaskNotifyValueClear(nullptr, UINT32_MAX);
         esp_lcd_panel_draw_bitmap(s_panel, 0, 0, board::St7701::WIDTH, board::St7701::HEIGHT, px_map);
+        s_last_frame = reinterpret_cast<const uint16_t*>(px_map);
         ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(50));
     }
     lv_display_flush_ready(disp);
@@ -48,7 +57,12 @@ void flush_cb(lv_display_t* disp, const lv_area_t*, uint8_t* px_map) {
 
 void touch_read_cb(lv_indev_t* indev, lv_indev_data_t* data) {
     static lv_point_t last = {0, 0};
-    const auto p = s_touch->read();
+    auto p = s_touch->read();
+    if (s_inject.active) {
+        p.pressed = s_inject.pressed;
+        p.x = static_cast<uint16_t>(s_inject.x);
+        p.y = static_cast<uint16_t>(s_inject.y);
+    }
     if (p.pressed) {
         last.x = p.x;
         last.y = p.y;
@@ -82,6 +96,18 @@ void set_input_filter(InputFilter filter) {
     Lock lock;
     s_filter = std::move(filter);
 }
+
+void inject_touch(bool pressed, int32_t x, int32_t y) {
+    Lock lock;
+    s_inject = {true, pressed, x, y};
+}
+
+void stop_injecting() {
+    Lock lock;
+    s_inject = {};
+}
+
+const uint16_t* last_frame() { return s_last_frame; }
 
 Lock::Lock() { xSemaphoreTakeRecursive(s_mutex, portMAX_DELAY); }
 Lock::~Lock() { xSemaphoreGiveRecursive(s_mutex); }

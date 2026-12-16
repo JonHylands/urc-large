@@ -9,6 +9,9 @@
 //   robot -> URC   telemetry, no type field, any subset of:
 //                  rv, heading, pos [x,y], t_pos [x,y], t_name, nav, obstacle,
 //                  gps_sc, gps_sf, state, pid_p, pid_i, pid_d
+//                  and, proposed for Roz (not sent by its code yet):
+//                  rng [F,FL,FR,L,R] mm, att [pitch,roll] deg, ht [temp C, servo id],
+//                  ps power source, lt loop time ms
 //
 // Packets arrive in the WiFi task and are queued; poll() (run from an LVGL
 // timer) applies them, so everything else here is used from the LVGL task.
@@ -35,7 +38,7 @@ bool is_zero(const Mac& mac);
 struct Telemetry {
     bool has_volts = false;    float volts = 0;           // rv
     bool has_heading = false;  float heading = 0;         // heading, degrees
-    bool has_pos = false;      float x = 0, y = 0;        // pos, metres
+    bool has_pos = false;      float x = 0, y = 0;        // pos, robot's units (Roz: mm)
     bool has_target = false;   float tx = 0, ty = 0;      // t_pos
     std::string target_name;                              // t_name
     std::string nav;                                      // nav
@@ -44,6 +47,12 @@ struct Telemetry {
     bool has_gps = false;      int gps_sats = 0;          // gps_sc
                                int gps_fix = 0;           // gps_sf: 0 none, 1 GPS, 2 DGPS
     bool has_pid = false;      float pid_p = 0, pid_i = 0, pid_d = 0;
+    bool has_ranges = false;   float ranges[5] = {};      // rng: F, FL, FR, L, R (mm)
+    bool has_attitude = false; float pitch = 0, roll = 0; // att, degrees
+    bool has_hottest = false;  float hottest_c = 0;       // ht [temp C, servo id]
+                               int hottest_id = 0;
+    std::string power;                                    // ps, e.g. "battery"
+    bool has_loop = false;     float loop_ms = 0;         // lt
 };
 
 class Robot {

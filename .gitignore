@@ -8,3 +8,4 @@ dependencies.lock
 *.swp
 # Robot MAC addresses etc. — see main/secrets.example.h
 main/secrets.h
+__pycache__/

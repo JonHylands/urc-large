@@ -26,9 +26,15 @@ import binascii
 import network
 import espnow
 
-VERSION = 1
+VERSION = 3
 CHANNEL = 1
 BROADCAST = b'\xff' * 6
+# While the bridge sends nothing (a robot that only talks while running, like
+# Roz paused), the GEEK stops acknowledging the URC's packets and they're
+# lost. A 1-byte broadcast every 200 ms when idle keeps it listening; the URC
+# ignores packets that aren't JSON.
+KEEPALIVE_MS = 200
+KEEPALIVE = b'~'
 
 sta = network.WLAN(network.STA_IF)
 sta.active(True)
@@ -37,6 +43,12 @@ try:
 except OSError:
     pass
 sta.config(channel=CHANNEL)
+# Power saving lets the radio doze and miss packets (they go unacknowledged),
+# which MicroPython's ESP-NOW docs warn about: keep it awake.
+try:
+    sta.config(pm=sta.PM_NONE)
+except (AttributeError, ValueError):
+    pass
 
 e = espnow.ESPNow()
 e.active(True)
@@ -108,7 +120,7 @@ def set_urc(mac):
 
 
 def handle_line(line):
-    global tx, last_tx
+    global tx, last_tx, last_send
     if not line:
         return
     cmd = line[0]
@@ -121,6 +133,7 @@ def handle_line(line):
         packet = line[2:]
         try:
             e.send(urc or BROADCAST, packet, False)
+            last_send = time.ticks_ms()
             tx += 1
             last_tx = packet
         except OSError as err:
@@ -143,6 +156,20 @@ def on_packet(mac, msg):
     print('R {} {}'.format(binascii.hexlify(mac).decode(), text))
 
 
+last_send = time.ticks_ms()
+
+
+def keepalive():
+    global last_send
+    now = time.ticks_ms()
+    if time.ticks_diff(now, last_send) >= KEEPALIVE_MS:
+        try:
+            e.send(BROADCAST, KEEPALIVE, False)
+        except OSError:
+            pass
+        last_send = now
+
+
 poll = select.poll()
 poll.register(sys.stdin, select.POLLIN)
 print('# urc bridge ready, channel', CHANNEL, 'mac', my_mac)
@@ -160,5 +187,6 @@ while True:
         if mac is None:
             break
         on_packet(mac, msg)
+    keepalive()
     draw()
     time.sleep_ms(1)
