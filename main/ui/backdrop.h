@@ -4,8 +4,8 @@
 //
 // The panel is RGB565, where a slow dark gradient would show as wide bands
 // (blue has only ~8 steps across it), so the gradient is rendered once per
-// accent into a 480x480 image with 8x8 ordered dithering and kept in PSRAM
-// (450 KB each).
+// accent with 8x8 ordered dithering, into a 32 x 480 strip (30 KB, PSRAM)
+// that is tiled across the screen.
 #pragma once
 
 #include "lvgl.h"

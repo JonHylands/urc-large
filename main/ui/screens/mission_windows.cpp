@@ -88,7 +88,7 @@ void MissionWindow::build(lv_obj_t* scr) {
             if (self->run_) {
                 self->run_(self->board_, self->robot_, self->name());
             } else {
-                nav().push(std::make_shared<RunWindow>(self->board_, self->robot_, self->name()));
+                nav().push(std::make_shared<RunWindow>(self->board_, self->robot_, self->name(), self->accent_));
             }
         },
         LV_EVENT_CLICKED, this);
@@ -136,13 +136,14 @@ void MissionWindow::stop_timer() {
 // RunWindow
 // ---------------------------------------------------------------------------
 
-RunWindow::RunWindow(board::Board& b, comms::Robot& robot, std::string mission)
-    : Window(std::move(mission)), board_(b), robot_(robot) {}
+RunWindow::RunWindow(board::Board& b, comms::Robot& robot, std::string mission, lv_color_t accent)
+    : Window(std::move(mission)), board_(b), robot_(robot), accent_(accent) {}
 
 RunWindow::~RunWindow() { stop_timer(); }
 
 void RunWindow::build(lv_obj_t* scr) {
     const auto& pal = palette();
+    backdrop::apply(scr, accent_);
 
     // The whole screen is the pause/run toggle (old: invisible button over
     // the middle view). Edge swipes still work: they cancel the press.

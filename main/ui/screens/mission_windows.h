@@ -46,7 +46,7 @@ private:
 
 class RunWindow : public Window {
 public:
-    RunWindow(board::Board& b, comms::Robot& robot, std::string mission);
+    RunWindow(board::Board& b, comms::Robot& robot, std::string mission, lv_color_t accent);
     ~RunWindow() override;
 
     void on_activate() override;
@@ -63,6 +63,7 @@ private:
 
     board::Board& board_;
     comms::Robot& robot_;
+    lv_color_t accent_;
     bool paused_ = true;
     int64_t run_ms_ = 0;            // accumulated while running
     int64_t running_since_us_ = 0;  // 0 while paused

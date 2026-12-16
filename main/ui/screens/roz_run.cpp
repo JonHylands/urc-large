@@ -8,6 +8,7 @@
 
 #include "esp_log.h"
 #include "esp_timer.h"
+#include "ui/backdrop.h"
 #include "ui/images/roz_topdown.h"
 #include "ui/screens/roz_draw.h"
 #include "ui/theme.h"
@@ -163,6 +164,7 @@ protected:
     virtual void refresh_page() = 0;
 
     void build(lv_obj_t* scr) override {
+        backdrop::apply(scr, kRoz);
         lv_obj_set_clickable(scr, true);
         lv_obj_add_event_cb(
             scr,

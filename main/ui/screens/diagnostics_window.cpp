@@ -3,6 +3,7 @@
 #include <cstdio>
 
 #include "esp_heap_caps.h"
+#include "ui/backdrop.h"
 #include "ui/theme.h"
 
 namespace ui {
@@ -35,6 +36,7 @@ DiagnosticsWindow::~DiagnosticsWindow() {
 }
 
 void DiagnosticsWindow::build(lv_obj_t* scr) {
+    backdrop::apply(scr, palette().scroll);
     const auto& pal = palette();
 
     lv_obj_add_event_cb(scr, on_screen_touch, LV_EVENT_PRESSED, this);

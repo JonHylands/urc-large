@@ -7,6 +7,7 @@
 
 #include "esp_log.h"
 #include "esp_timer.h"
+#include "ui/backdrop.h"
 #include "ui/images/roz_pose.h"
 #include "ui/images/roz_topdown.h"
 #include "ui/screens/roz_draw.h"
@@ -238,6 +239,7 @@ protected:
     virtual void refresh_page() = 0;
 
     void build(lv_obj_t* scr) override {
+        backdrop::apply(scr, kRoz);
         build_page(scr);
         waiting_ = make_label(scr, &lv_font_montserrat_14, palette().warning);
         lv_label_set_text(waiting_, "waiting for Roz...");

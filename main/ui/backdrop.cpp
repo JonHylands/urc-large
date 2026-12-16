@@ -15,6 +15,11 @@ namespace {
 
 constexpr const char* TAG = "backdrop";
 constexpr int kSize = 480;
+// The gradient is vertical, so a narrow strip tiled across the screen is
+// enough. Its width is a multiple of the dither pattern's 8, so the tiles
+// join seamlessly, and it's small enough to stay mostly in cache: a full
+// 480 x 480 image cost ~23 ms more per full-screen frame than a flat fill.
+constexpr int kStripW = 32;
 
 // The gradient, from the design canvas. Dark themes: the top is the
 // background lifted to a slate (#101A1F over black) with 14% of the accent
@@ -52,7 +57,7 @@ inline uint16_t quantize(float v, float levels, float t) {
 
 lv_image_dsc_t* render(lv_color_t accent) {
     const int64_t t0 = esp_timer_get_time();
-    const size_t bytes = size_t(kSize) * kSize * 2;
+    const size_t bytes = size_t(kStripW) * kSize * 2;
     auto* px = static_cast<uint16_t*>(heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM));
     auto* dsc = static_cast<lv_image_dsc_t*>(heap_caps_calloc(1, sizeof(lv_image_dsc_t), MALLOC_CAP_DEFAULT));
     if (!px || !dsc) {
@@ -91,9 +96,9 @@ lv_image_dsc_t* render(lv_color_t accent) {
             rgb[c] = f < kMidAt ? top[c] + (mid[c] - top[c]) * (f / kMidAt)
                                 : mid[c] + (bottom[c] - mid[c]) * ((f - kMidAt) / (1.0f - kMidAt));
         }
-        uint16_t* row = px + size_t(y) * kSize;
+        uint16_t* row = px + size_t(y) * kStripW;
         const uint8_t* bayer = kBayer[y & 7];
-        for (int x = 0; x < kSize; ++x) {
+        for (int x = 0; x < kStripW; ++x) {
             const float t = (bayer[x & 7] + 0.5f) / 64.0f;
             row[x] = uint16_t(quantize(rgb[0], 31, t) << 11 | quantize(rgb[1], 63, t) << 5 | quantize(rgb[2], 31, t));
         }
@@ -101,9 +106,9 @@ lv_image_dsc_t* render(lv_color_t accent) {
 
     dsc->header.magic = LV_IMAGE_HEADER_MAGIC;
     dsc->header.cf = LV_COLOR_FORMAT_RGB565;
-    dsc->header.w = kSize;
+    dsc->header.w = kStripW;
     dsc->header.h = kSize;
-    dsc->header.stride = kSize * 2;
+    dsc->header.stride = kStripW * 2;
     dsc->data_size = bytes;
     dsc->data = reinterpret_cast<const uint8_t*>(px);
     ESP_LOGI(TAG, "#%02x%02x%02x rendered in %lld ms", accent.red, accent.green, accent.blue,
@@ -124,7 +129,10 @@ const lv_image_dsc_t* get(lv_color_t accent) {
 }
 
 void apply(lv_obj_t* screen, lv_color_t accent) {
-    if (const lv_image_dsc_t* img = get(accent)) lv_obj_set_style_bg_image_src(screen, img, 0);
+    if (const lv_image_dsc_t* img = get(accent)) {
+        lv_obj_set_style_bg_image_src(screen, img, 0);
+        lv_obj_set_style_bg_image_tiled(screen, true, 0);
+    }
 }
 
 void clear() {
