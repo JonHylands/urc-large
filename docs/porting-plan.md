@@ -25,7 +25,8 @@ The source is `~/Dropbox/development/urc/code` (MicroPython on a GC9A01 240×240
   - Rover only: GPS sats and fix
 - Roz and Pendu send `MISSION-STARTED` when a run starts, `MISSION-STATUS` when you tap to pause, and
   `MISSION-ENDED` on exit.
-- The Rover run screen only listens, and pauses via physical trigger pins (15/16).
+- The Rover run screen only listens, and pauses via physical trigger pins (15/16). **Not being ported:** URC-LARGE
+  has no deadman trigger switch (for now), so the Rover run screen will pause from the touchscreen instead.
 - **Pendu PID tuning:**
   - `GET_PID` is sent on entry; the robot replies with `pid_p`/`pid_i`/`pid_d`.
   - Each term is edited on a numeric keypad, and `SET_PID` is sent on OK.
@@ -78,14 +79,13 @@ main/robots/        One module per robot: menu entries + mission defs + telemetr
 
 ## Suggested milestones
 
-1. **Bring-up** (this commit): display, touch, backlight, buzzer, battery on a test screen.
-2. Nav framework, theme, and the Admin/Theme chain with a battery readout.
+1. ✅ **Bring-up:** display, touch, backlight, buzzer, battery on a test screen.
+2. ✅ **Nav framework** (`main/ui/nav/`): chains, stack, edge swipes, edge hints and page dots, screensaver.
+   Admin window with battery readout. Diagnostics window. Placeholder robot chain and Choose menus.
+   - Still to do: the Theme window (`Navigator::rebuild_all()` is ready for it).
 3. `EspNowLink` plus a robot telemetry model, tested against the existing `urc_peer` bridge.
 4. Robot chain with image pages and Choose menus.
 5. Pendu PID screen and Roz/Pendu mission run screens.
-6. Rover run screen, cone map and trigger pins.
-   - The old trigger pins 15/16 are **taken** on this board (I2C SDA and touch INT). New GPIOs are
-     needed, from the header: GPIO0, 19 or 20. GPIO43/44 are also there, but they carry the console
-     while Type-C is connected.
-7. Power: screensaver, backlight fade, light sleep with wake on touch INT.
+6. Rover run screen and cone map.
+7. Power: backlight fade, light sleep with wake on touch INT.
 8. Optional: on-device web server for waypoints, and the IMU and RTC.

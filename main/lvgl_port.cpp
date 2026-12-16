@@ -25,6 +25,7 @@ SemaphoreHandle_t s_mutex = nullptr;
 TaskHandle_t s_task = nullptr;
 esp_lcd_panel_handle_t s_panel = nullptr;
 board::Cst820* s_touch = nullptr;
+InputFilter s_filter;
 
 // ISR: end of a scanned-out frame. Wakes the LVGL task waiting in flush.
 IRAM_ATTR bool on_frame_done(void*) {
@@ -45,15 +46,17 @@ void flush_cb(lv_display_t* disp, const lv_area_t*, uint8_t* px_map) {
     lv_display_flush_ready(disp);
 }
 
-void touch_read_cb(lv_indev_t*, lv_indev_data_t* data) {
+void touch_read_cb(lv_indev_t* indev, lv_indev_data_t* data) {
     static lv_point_t last = {0, 0};
     const auto p = s_touch->read();
     if (p.pressed) {
         last.x = p.x;
         last.y = p.y;
     }
+    bool pressed = p.pressed;
+    if (s_filter) pressed = s_filter(indev, pressed, last);
     data->point = last;
-    data->state = p.pressed ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
+    data->state = pressed ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
 }
 
 uint32_t tick_cb() { return static_cast<uint32_t>(esp_timer_get_time() / 1000); }
@@ -74,6 +77,11 @@ void lvgl_task(void*) {
 }
 
 }  // namespace
+
+void set_input_filter(InputFilter filter) {
+    Lock lock;
+    s_filter = std::move(filter);
+}
 
 Lock::Lock() { xSemaphoreTakeRecursive(s_mutex, portMAX_DELAY); }
 Lock::~Lock() { xSemaphoreGiveRecursive(s_mutex); }

@@ -3,7 +3,11 @@ idf_component_register(
         "main.cpp"
         "lvgl_port.cpp"
         "ui/theme.cpp"
-        "ui/bringup_screen.cpp"
+        "ui/nav/window.cpp"
+        "ui/nav/navigator.cpp"
+        "ui/screens/admin_window.cpp"
+        "ui/screens/diagnostics_window.cpp"
+        "ui/screens/robot_windows.cpp"
     INCLUDE_DIRS "."
     REQUIRES board lvgl esp_timer esp_lcd freertos log heap
 )

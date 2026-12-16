@@ -1,0 +1,369 @@
+#include "ui/nav/navigator.h"
+
+#include <algorithm>
+#include <cstdlib>
+#include <utility>
+
+#include "esp_log.h"
+#include "lvgl_port.h"
+#include "ui/theme.h"
+
+namespace ui {
+
+namespace {
+
+constexpr const char* TAG = "nav";
+
+constexpr int32_t kSize = 480;
+constexpr int32_t kCenter = kSize / 2;
+
+// Edge zones where a swipe may start (the old URC's slider strips, adapted
+// to the round panel), and how far it must travel to count.
+constexpr int32_t kSideZone = 70;       // px in from left/right edge
+constexpr int32_t kSideHalfSpan = 150;  // ± px around the vertical centre
+constexpr int32_t kBottomZone = 80;     // px up from the bottom edge
+constexpr int32_t kBottomHalfSpan = 130;
+constexpr int32_t kTrigger = 70;        // travel along the swipe axis
+
+constexpr uint32_t kAnimMs = 220;
+constexpr uint32_t kRetireMs = kAnimMs + 300;
+constexpr uint32_t kSaverPollMs = 500;
+
+// Arc angles: LVGL measures clockwise from 3 o'clock.
+constexpr int kArcRight[2] = {330, 30};
+constexpr int kArcLeft[2] = {150, 210};
+constexpr int kArcBottom[2] = {60, 120};
+constexpr int32_t kArcWidth = 6;
+
+lv_obj_t* make_edge_arc(lv_obj_t* parent, const int angles[2]) {
+    lv_obj_t* arc = lv_arc_create(parent);
+    lv_obj_set_size(arc, kSize, kSize);
+    lv_obj_center(arc);
+    lv_arc_set_bg_angles(arc, angles[0], angles[1]);
+    lv_obj_remove_style(arc, nullptr, LV_PART_KNOB);
+    lv_obj_set_clickable(arc, false);
+    lv_obj_set_style_arc_width(arc, kArcWidth, LV_PART_MAIN);
+    lv_obj_set_style_arc_rounded(arc, true, LV_PART_MAIN);
+    lv_obj_set_style_arc_color(arc, palette().scroll, LV_PART_MAIN);
+    lv_obj_set_style_arc_opa(arc, LV_OPA_70, LV_PART_MAIN);
+    lv_obj_set_style_arc_opa(arc, LV_OPA_TRANSP, LV_PART_INDICATOR);
+    return arc;
+}
+
+lv_obj_t* make_chevron(lv_obj_t* parent, const char* symbol, lv_align_t align, int32_t x, int32_t y) {
+    lv_obj_t* l = lv_label_create(parent);
+    lv_label_set_text(l, symbol);
+    lv_obj_set_style_text_color(l, palette().scroll, 0);
+    lv_obj_set_style_text_opa(l, LV_OPA_80, 0);
+    lv_obj_align(l, align, x, y);
+    return l;
+}
+
+void set_visible(lv_obj_t* obj, bool visible) {
+    if (obj) lv_obj_set_hidden(obj, !visible);
+}
+
+}  // namespace
+
+// ---------------------------------------------------------------------------
+// WindowChain
+// ---------------------------------------------------------------------------
+
+WindowChain::WindowChain(std::string name, std::vector<WindowPtr> windows, size_t start)
+    : name_(std::move(name)), windows_(std::move(windows)), index_(start < windows_.size() ? start : 0) {}
+
+void WindowChain::step(int delta) {
+    const int n = static_cast<int>(windows_.size());
+    if (n == 0) return;
+    index_ = static_cast<size_t>(((static_cast<int>(index_) + delta) % n + n) % n);
+}
+
+bool WindowChain::select(const Window& w) {
+    for (size_t i = 0; i < windows_.size(); ++i) {
+        if (windows_[i].get() == &w) {
+            index_ = i;
+            return true;
+        }
+    }
+    return false;
+}
+
+// ---------------------------------------------------------------------------
+// Navigator
+// ---------------------------------------------------------------------------
+
+Navigator& Navigator::get() {
+    static Navigator n;
+    return n;
+}
+
+void Navigator::init(board::Backlight& backlight) {
+    backlight_ = &backlight;
+    build_chrome();
+    lv_timer_create([](lv_timer_t* t) { static_cast<Navigator*>(lv_timer_get_user_data(t))->saver_check(); },
+                    kSaverPollMs, this);
+    gfx::set_input_filter(
+        [this](lv_indev_t* indev, bool pressed, lv_point_t p) { return filter_input(indev, pressed, p); });
+}
+
+Window* Navigator::current() const { return stack_.empty() ? nullptr : &stack_.back()->current(); }
+
+WindowChain* Navigator::current_chain() const { return stack_.empty() ? nullptr : stack_.back().get(); }
+
+void Navigator::push(WindowPtr window) {
+    const std::string name = window->name();
+    push(std::make_shared<WindowChain>(name, std::vector<WindowPtr>{std::move(window)}));
+}
+
+void Navigator::push(ChainPtr chain) {
+    if (!chain || chain->size() == 0) return;
+    if (std::find(stack_.begin(), stack_.end(), chain) != stack_.end()) {
+        ESP_LOGW(TAG, "chain '%s' is already on the stack", chain->name().c_str());
+        return;
+    }
+    Window* old = current();
+    stack_.push_back(std::move(chain));
+    show(old, old ? Transition::Push : Transition::None);
+}
+
+void Navigator::pop() {
+    if (stack_.size() <= 1) return;
+    Window* old = current();
+    ChainPtr popped = stack_.back();
+    stack_.pop_back();
+    show(old, Transition::Pop);
+    retire(std::move(popped));
+}
+
+void Navigator::next() {
+    WindowChain* c = current_chain();
+    if (!c || !c->scrollable()) return;
+    Window* old = current();
+    c->step(+1);
+    show(old, Transition::Next);
+}
+
+void Navigator::previous() {
+    WindowChain* c = current_chain();
+    if (!c || !c->scrollable()) return;
+    Window* old = current();
+    c->step(-1);
+    show(old, Transition::Previous);
+}
+
+void Navigator::show(Window* old_window, Transition t) {
+    Window* w = current();
+    if (!w || w == old_window) return;
+
+    if (old_window) old_window->on_deactivate();
+    lv_obj_t* scr = w->screen();
+    w->on_activate();
+
+    lv_screen_load_anim_t anim = LV_SCREEN_LOAD_ANIM_NONE;
+    switch (t) {
+        case Transition::Next:     anim = LV_SCREEN_LOAD_ANIM_MOVE_LEFT; break;
+        case Transition::Previous: anim = LV_SCREEN_LOAD_ANIM_MOVE_RIGHT; break;
+        case Transition::Push:     anim = LV_SCREEN_LOAD_ANIM_OVER_TOP; break;
+        case Transition::Pop:      anim = LV_SCREEN_LOAD_ANIM_OUT_BOTTOM; break;
+        case Transition::None:     break;
+    }
+    lv_screen_load_anim(scr, anim, anim == LV_SCREEN_LOAD_ANIM_NONE ? 0 : kAnimMs, 0, false);
+    update_chrome();
+
+    ESP_LOGI(TAG, "%s -> %s  [chain '%s' %u/%u, depth %u]", old_window ? old_window->name().c_str() : "-",
+             w->name().c_str(), current_chain()->name().c_str(), unsigned(current_chain()->index() + 1),
+             unsigned(current_chain()->size()), unsigned(stack_.size()));
+}
+
+void Navigator::retire(ChainPtr chain) {
+    retired_.push_back(std::move(chain));
+    if (retire_timer_) {
+        lv_timer_reset(retire_timer_);
+        return;
+    }
+    retire_timer_ = lv_timer_create(
+        [](lv_timer_t* t) {
+            auto* self = static_cast<Navigator*>(lv_timer_get_user_data(t));
+            self->retire_timer_ = nullptr;  // repeat count 1: LVGL deletes the timer
+            self->retired_.clear();
+        },
+        kRetireMs, this);
+    lv_timer_set_repeat_count(retire_timer_, 1);
+}
+
+void Navigator::rebuild_all() {
+    Window* w = current();
+    for (Window* each : Window::all()) {
+        if (each != w) each->discard_screen();
+    }
+    if (w) {
+        // Swap to a throwaway screen so the current one can be deleted.
+        lv_obj_t* temp = lv_obj_create(nullptr);
+        lv_screen_load(temp);
+        w->discard_screen();
+        lv_screen_load(w->screen());
+        lv_obj_delete(temp);
+        w->on_activate();
+    }
+    lv_obj_clean(lv_layer_top());
+    build_chrome();
+    update_chrome();
+}
+
+// ---------------------------------------------------------------------------
+// Chrome: edge hints and page dots on the top layer
+// ---------------------------------------------------------------------------
+
+void Navigator::build_chrome() {
+    lv_obj_t* top = lv_layer_top();
+    arc_left_ = make_edge_arc(top, kArcLeft);
+    arc_right_ = make_edge_arc(top, kArcRight);
+    arc_bottom_ = make_edge_arc(top, kArcBottom);
+    chevron_left_ = make_chevron(top, LV_SYMBOL_LEFT, LV_ALIGN_LEFT_MID, 14, 0);
+    chevron_right_ = make_chevron(top, LV_SYMBOL_RIGHT, LV_ALIGN_RIGHT_MID, -14, 0);
+    chevron_bottom_ = make_chevron(top, LV_SYMBOL_UP, LV_ALIGN_BOTTOM_MID, 0, -12);
+
+    dots_ = lv_obj_create(top);
+    lv_obj_remove_style_all(dots_);
+    lv_obj_set_size(dots_, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(dots_, LV_FLEX_FLOW_ROW);
+    lv_obj_set_style_pad_column(dots_, 8, 0);
+    lv_obj_set_clickable(dots_, false);
+    lv_obj_align(dots_, LV_ALIGN_TOP_MID, 0, 16);
+}
+
+void Navigator::update_chrome() {
+    WindowChain* c = current_chain();
+    const bool sides = c && c->scrollable();
+    const bool back = stack_.size() > 1;
+    set_visible(arc_left_, sides);
+    set_visible(arc_right_, sides);
+    set_visible(chevron_left_, sides);
+    set_visible(chevron_right_, sides);
+    set_visible(arc_bottom_, back);
+    set_visible(chevron_bottom_, back);
+
+    lv_obj_clean(dots_);
+    set_visible(dots_, sides);
+    if (!sides) return;
+    for (size_t i = 0; i < c->size(); ++i) {
+        lv_obj_t* d = lv_obj_create(dots_);
+        lv_obj_remove_style_all(d);
+        lv_obj_set_size(d, 10, 10);
+        lv_obj_set_style_radius(d, LV_RADIUS_CIRCLE, 0);
+        lv_obj_set_style_bg_opa(d, LV_OPA_COVER, 0);
+        lv_obj_set_style_bg_color(d, i == c->index() ? palette().title : palette().button, 0);
+        lv_obj_set_clickable(d, false);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Touch filter: screensaver wake + edge swipes
+// ---------------------------------------------------------------------------
+
+Navigator::Edge Navigator::edge_at(lv_point_t p) const {
+    WindowChain* c = current_chain();
+    const bool sides = c && c->scrollable();
+    const bool back = stack_.size() > 1;
+    if (sides && std::abs(p.y - kCenter) < kSideHalfSpan) {
+        if (p.x < kSideZone) return Edge::Left;
+        if (p.x >= kSize - kSideZone) return Edge::Right;
+    }
+    if (back && p.y >= kSize - kBottomZone && std::abs(p.x - kCenter) < kBottomHalfSpan) return Edge::Bottom;
+    return Edge::None;
+}
+
+bool Navigator::filter_input(lv_indev_t* indev, bool pressed, lv_point_t p) {
+    if (saver_active_) {
+        if (pressed) {
+            saver_wake();
+            swallow_until_release_ = true;
+        }
+        return false;
+    }
+    if (swallow_until_release_) {
+        if (!pressed) swallow_until_release_ = false;
+        return false;
+    }
+    if (!pressed) {
+        tracking_ = false;
+        edge_ = Edge::None;
+        return false;
+    }
+    if (!tracking_) {
+        tracking_ = true;
+        start_ = p;
+        edge_ = edge_at(p);
+        return true;
+    }
+    if (edge_ != Edge::None && pending_action_ == Edge::None) {
+        const int32_t dx = p.x - start_.x;
+        const int32_t dy = p.y - start_.y;
+        bool fire = false;
+        switch (edge_) {
+            case Edge::Left:   fire = dx >= kTrigger && std::abs(dy) < dx; break;
+            case Edge::Right:  fire = -dx >= kTrigger && std::abs(dy) < -dx; break;
+            case Edge::Bottom: fire = -dy >= kTrigger && std::abs(dx) < -dy; break;
+            case Edge::None:   break;
+        }
+        if (fire) {
+            // Act after this indev read finishes, like the old URC's
+            // micropython.schedule() trick, so the finger's release can't
+            // land on a widget of the new window.
+            pending_action_ = edge_;
+            pending_indev_ = indev;
+            edge_ = Edge::None;
+            lv_async_call(&Navigator::run_edge_action, this);
+        }
+    }
+    return true;
+}
+
+void Navigator::run_edge_action(void* user) {
+    auto* self = static_cast<Navigator*>(user);
+    const Edge action = self->pending_action_;
+    self->pending_action_ = Edge::None;
+    if (self->pending_indev_) {
+        lv_indev_reset(self->pending_indev_, nullptr);  // cancel the press (no click)
+        lv_indev_wait_release(self->pending_indev_);
+    }
+    switch (action) {
+        case Edge::Left:   self->previous(); break;
+        case Edge::Right:  self->next(); break;
+        case Edge::Bottom: self->pop(); break;
+        case Edge::None:   break;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Screensaver
+// ---------------------------------------------------------------------------
+
+void Navigator::set_screensaver_enabled(bool enabled) {
+    saver_enabled_ = enabled;
+    if (!enabled && saver_active_) saver_wake();
+    if (enabled) lv_display_trigger_activity(nullptr);  // restart the countdown
+}
+
+void Navigator::saver_check() {
+    if (!saver_enabled_ || saver_active_ || !backlight_) return;
+    if (lv_display_get_inactive_time(nullptr) >= saver_timeout_ms_) saver_activate();
+}
+
+void Navigator::saver_activate() {
+    saved_brightness_ = backlight_->get();
+    backlight_->set(0);
+    saver_active_ = true;
+    ESP_LOGI(TAG, "screensaver on");
+    if (Window* w = current()) w->on_screensaver(true);
+}
+
+void Navigator::saver_wake() {
+    backlight_->set(saved_brightness_ ? saved_brightness_ : 70);
+    saver_active_ = false;
+    lv_display_trigger_activity(nullptr);
+    ESP_LOGI(TAG, "screensaver off");
+    if (Window* w = current()) w->on_screensaver(false);
+}
+
+}  // namespace ui
