@@ -1,0 +1,20 @@
+idf_component_register(
+    SRCS
+        "src/board.cpp"
+        "src/i2c_bus.cpp"
+        "src/tca9554.cpp"
+        "src/st7701.cpp"
+        "src/cst820.cpp"
+        "src/backlight.cpp"
+        "src/battery.cpp"
+    INCLUDE_DIRS "include"
+    REQUIRES
+        esp_lcd
+        esp_driver_i2c
+        esp_driver_gpio
+        esp_driver_ledc
+        esp_adc
+        esp_timer
+        freertos
+        log
+)
