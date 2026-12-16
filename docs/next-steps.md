@@ -18,7 +18,7 @@ Handoff notes for the next session. Delete or update as things get done.
   - `tools/robot_sim.py`: its Roz serves the SENSORS screen, lying in `LYING_POSE` while someone
     gently moves it by hand.
   - README: a section on the dev console and the Roz screens.
-- The matching Roz changes are **not** committed (separate repo): see "Where we left off (2026-12-16)" in
+- The matching Roz changes are committed and pushed too (Roz `7161b4c`): see "Where we left off (2026-12-16)" in
   `../Roz/ROZ_WORKLIST.md`.
 - The firmware on the board is the latest build.
 
