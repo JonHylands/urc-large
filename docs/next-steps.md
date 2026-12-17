@@ -162,9 +162,10 @@ buffer) should be fine.
    reach is about 87 mm, so the lying feet are drawn about 20 mm too far out. Jon wasn't sure the
    leg positions looked right. Compare with the real robot, then decide whether to add the eight
    femur and tibia positions to `pose` (it would still fit: about 215 bytes).
-2. **Head and tail signs.** Turn the head and bend the tail by hand with torque off, and check the
-   drawing turns the same way. The signs come from the viewer, which marks them as guesses
-   (Roz worklist task 8 has the same open question).
+2. **Head and tail signs.** Now known (Roz, 2026-12-16/17): a higher Head Yaw turns the head
+   left, and a higher Tail Base or Tail End swings the tail right (the two servos are mounted the
+   same way), and a higher Head Pitch tips the nose down. Check that the drawings turn the same
+   way, with torque off and the head and tail moved by hand.
 3. **Flow axes.** The flow page draws sensor x to the right and y up. That's a guess; push Roz
    forward and see which way the trace goes.
 4. **Torque on.** It sets each servo's goal to its present position before enabling torque, so
@@ -191,6 +192,18 @@ buffer) should be fine.
   harmless, cause unknown.
 - "waiting for Roz..." sits under the title (y 62) and overlaps the IMU page's yaw readout and
   the servos page's head label until data arrives.
-- Roz's SERVOS card (2026-12-16) opens a grid of all 16 servos (temperature; filled = torque on;
-  "none" = didn't answer) and a page per servo (position dial, temp, volts, load, its own torque),
-  swiping through the others. Checked against Roz's sim bus; not yet with real servos.
+- Roz's SERVOS screen (redesigned 2026-12-17 from the canvas mockups, Jon's choice: no grid).
+  It opens on Roz from above, posed from the coxas, head yaw and tail; each part has a soft outline
+  in its hottest servo's colour, with a label in a fixed place round the drawing. Tap a part
+  to open its page; the six part pages are one chain:
+  - a leg from outside, posed from its femur and tibia (the IK in reverse), with a small "coxa from
+    above" inset and a cell per servo;
+  - the head (yaw from above, pitch from the right) and the tail (from above);
+  - RELAX LEG / HEAD / TAIL switches just that part (one TORQUE per servo). Jon: "perfect".
+  Tap a servo for its page (dial, temp, volts, load, torque); swiping there stays within the part.
+  Geometry and signs are shared in `main/ui/screens/roz_body.h` and `web/js/screens/roz_body.js`.
+  Checked on the URC with injected packets and on the web URC with the simulator; not yet with
+  real servos. `tools/robot_sim.py` now has per-servo torque, honours `servos_ms`, and sends
+  positions and loads, moving one relaxed part at a time by hand.
+- Directions (Jon, 2026-12-17): an AX-12 seen from the horn side turns clockwise as its position
+  rises. On Roz, a higher Head Pitch tips the nose down.
