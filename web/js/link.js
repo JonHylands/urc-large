@@ -11,6 +11,7 @@
 
 const ONLINE_MS = 1500;
 const MISSIONS_TIMEOUT_MS = 2000;
+const SEND_RETRY_MS = 5000;
 
 export const LoadState = { Unasked: 0, Loading: 1, Ready: 2, Failed: 3 };
 
@@ -226,6 +227,8 @@ export class Link {
     this.tx = 0;
     this.txFailed = 0;
     this.connectedAt = 0;
+    this.outbox = [];
+    this.sending = false;
     this.onState = null;   // called when connected/robotName change
     setInterval(() => {
       const now = performance.now();
@@ -285,18 +288,51 @@ export class Link {
     return true;
   }
 
+  // Packets go out one at a time, in order. A POST doesn't need the event
+  // stream, so they're sent even while it's reconnecting (phones drop it when
+  // they doze); one that fails is tried again for up to SEND_RETRY_MS.
   send(packet) {
-    if (!this.connected) {
+    if (!this.robotName) {
       this.txFailed++;
       return false;
     }
-    this.tx++;
-    fetch(this.base + '/urc/send', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(packet),
-    }).then((res) => { if (!res.ok) this.txFailed++; }, () => { this.txFailed++; });
+    this.outbox.push({ packet, at: performance.now() });
+    this.pump();
     return true;
+  }
+
+  async pump() {
+    if (this.sending) return;
+    this.sending = true;
+    while (this.outbox.length) {
+      const item = this.outbox[0];
+      let ok = false;
+      try {
+        const res = await fetch(this.base + '/urc/send', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(item.packet),
+        });
+        ok = res.ok;
+      } catch { /* the network: try again */ }
+      if (ok) {
+        this.tx++;
+        this.outbox.shift();
+        if (item.packet.type) console.log(`sent ${item.packet.type}${performance.now() - item.at > 1000 ? ` (after ${((performance.now() - item.at) / 1000).toFixed(1)} s)` : ''}`);
+      } else if (performance.now() - item.at > SEND_RETRY_MS) {
+        this.txFailed++;
+        this.outbox.shift();
+        console.warn(`not sent (no answer for ${SEND_RETRY_MS / 1000} s): ${JSON.stringify(item.packet)}`);
+      } else {
+        await new Promise((r) => setTimeout(r, 300));
+      }
+    }
+    this.sending = false;
+  }
+
+  // A line for the robot's log: what the page saw (errors, warnings).
+  report(text) {
+    fetch(this.base + '/urc/log', { method: 'POST', body: String(text).slice(0, 2000) }).catch(() => {});
   }
 
   subscribe(fn) {

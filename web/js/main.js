@@ -8,7 +8,7 @@
 //                              (headless screenshots: see web/README.md)
 //   ?theme=modern_light        start with this theme
 
-import { SIZE, CENTER, css } from './draw.js';
+import { SIZE, CENTER, css, drawText } from './draw.js';
 import { loadThemes, palette, themeCount, theme, setTheme } from './theme.js';
 import { Navigator, WindowChain } from './nav.js';
 import { Link } from './link.js';
@@ -32,20 +32,58 @@ function fit() {
   nav.invalidate();
 }
 
+// The page's errors: shown on the screen for a while, and sent to the robot's log.
+let lastError = null; // {text, at}
+function reportError(text) {
+  lastError = { text: String(text), at: performance.now() };
+  nav.invalidate();
+}
+
+// Everything the page logs goes to the robot's log too (navigation, the link,
+// errors), so a phone's session can be followed there.
+for (const level of ['log', 'warn', 'error']) {
+  const original = console[level].bind(console);
+  let sent = 0, second = 0;
+  console[level] = (...args) => {
+    original(...args);
+    const now = Math.floor(performance.now() / 1000);
+    if (now !== second) { second = now; sent = 0; }
+    if (++sent > 20) return;
+    const text = args.map((a) => (a instanceof Error ? a.stack || a.message : typeof a === 'string' ? a : JSON.stringify(a))).join(' ');
+    Link.get().report(`${level}: ${text}`);
+    if (level === 'error') reportError(text);
+  };
+}
+window.addEventListener('error', (e) => console.error(`${e.message} (${(e.filename || '').split('/').pop()}:${e.lineno})`));
+window.addEventListener('unhandledrejection', (e) => console.error(`unhandled: ${e.reason?.stack || e.reason}`));
+
 function frame(now) {
-  if (nav.dirty || nav.animating()) {
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.fillStyle = '#000';
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-    ctx.setTransform(scale, 0, 0, scale, 0, 0);
-    ctx.save();
-    ctx.beginPath();
-    ctx.arc(CENTER, CENTER, SIZE / 2, 0, 2 * Math.PI);
-    ctx.clip();
-    nav.paint(ctx, now);
-    ctx.restore();
+  try {
+    if (nav.dirty || nav.animating() || lastError) {
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.fillStyle = '#000';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.setTransform(scale, 0, 0, scale, 0, 0);
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(CENTER, CENTER, SIZE / 2, 0, 2 * Math.PI);
+      ctx.clip();
+      try {
+        nav.paint(ctx, now);
+      } finally {
+        if (lastError) {
+          if (now - lastError.at > 15000) lastError = null;
+          else drawText(ctx, lastError.text, CENTER, 440, { size: 14, color: palette.alert, maxWidth: 300 });
+        }
+        ctx.restore();
+      }
+    }
+  } catch (err) {
+    console.error(err);
+  } finally {
+    // An error in one window's painting mustn't stop the screen.
+    requestAnimationFrame(frame);
   }
-  requestAnimationFrame(frame);
 }
 
 // ---- touch ----
@@ -59,9 +97,9 @@ let pointer = null; // only one finger at a time, as on the URC
 canvas.addEventListener('pointerdown', (e) => {
   if (pointer !== null) return;
   pointer = e.pointerId;
-  canvas.setPointerCapture(e.pointerId);
-  nav.pointerDown(toScreen(e));
+  try { canvas.setPointerCapture(e.pointerId); } catch { /* not supported */ }
   e.preventDefault();
+  nav.pointerDown(toScreen(e));
 });
 canvas.addEventListener('pointermove', (e) => {
   if (e.pointerId !== pointer) return;
@@ -70,7 +108,13 @@ canvas.addEventListener('pointermove', (e) => {
 canvas.addEventListener('pointerup', (e) => {
   if (e.pointerId !== pointer) return;
   pointer = null;
-  nav.pointerUp(toScreen(e));
+  nav.pointerUp(toScreen(e));  // (an error here still freed the pointer above)
+});
+// A touch the browser takes away without an up or a cancel must not block the next one.
+canvas.addEventListener('lostpointercapture', (e) => {
+  if (e.pointerId !== pointer) return;
+  pointer = null;
+  nav.pointerCancel();
 });
 canvas.addEventListener('pointercancel', (e) => {
   if (e.pointerId !== pointer) return;
@@ -151,6 +195,7 @@ async function start() {
   link.onState = () => nav.invalidate();
   link.subscribe(() => nav.invalidate());
   link.start(params.get('server') || '');
+  console.log(`web URC opened: ${navigator.userAgent}, ${window.innerWidth}x${window.innerHeight} x${window.devicePixelRatio}`);
 
   fit();
   window.addEventListener('resize', fit);
