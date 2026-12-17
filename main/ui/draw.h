@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <vector>
 
 #include "lvgl.h"
 #include "ui/theme.h"
@@ -107,6 +108,60 @@ struct Painter {
         d.opa = opa;
         d.round_start = d.round_end = 1;
         lv_draw_line(layer, &d);
+    }
+
+    // A line through `pts`, simplified first (Douglas-Peucker): points
+    // within `tolerance` px of the line through their neighbours are dropped,
+    // so a steady or smooth trace is a few long segments instead of one per
+    // sample. Each segment costs ~70 us whatever its length (LVGL's set-up
+    // per line), so a 100-sample trace drew in ~8 ms; most now take ~1.
+    void polyline(const std::vector<lv_point_t>& pts, lv_color_t col, int32_t w, lv_opa_t opa = LV_OPA_COVER,
+                  float tolerance = 0.5f) const {
+        const size_t n = pts.size();
+        if (n < 2) return;
+        std::vector<bool> keep(n, false);
+        keep[0] = keep[n - 1] = true;
+        std::vector<std::pair<size_t, size_t>> todo = {{0, n - 1}};
+        while (!todo.empty()) {
+            const auto [a, b] = todo.back();
+            todo.pop_back();
+            if (b <= a + 1) continue;
+            const float ax = float(pts[a].x), ay = float(pts[a].y);
+            const float dx = float(pts[b].x) - ax, dy = float(pts[b].y) - ay;
+            const float len = std::sqrt(dx * dx + dy * dy);
+            float worst = -1;
+            size_t at = a;
+            for (size_t i = a + 1; i < b; ++i) {
+                const float px = float(pts[i].x) - ax, py = float(pts[i].y) - ay;
+                const float d = len > 0 ? std::fabs(px * dy - py * dx) / len : std::sqrt(px * px + py * py);
+                if (d > worst) worst = d, at = i;
+            }
+            if (worst > tolerance) {
+                keep[at] = true;
+                todo.push_back({a, at});
+                todo.push_back({at, b});
+            }
+        }
+        size_t prev = 0;
+        for (size_t i = 1; i < n; ++i) {
+            if (!keep[i]) continue;
+            line(pts[prev], pts[i], col, w, opa);
+            prev = i;
+        }
+    }
+
+    // A dashed line: `dash` px on, `gap` px off. (LVGL's own dashes work only
+    // on horizontal and vertical lines.)
+    void dashed_line(lv_point_t a, lv_point_t b, lv_color_t col, int32_t w, float dash, float gap) const {
+        const float dx = float(b.x - a.x), dy = float(b.y - a.y);
+        const float len = std::sqrt(dx * dx + dy * dy);
+        if (len < 1) return;
+        const float ux = dx / len, uy = dy / len;
+        for (float t = 0; t < len; t += dash + gap) {
+            const float e = std::min(t + dash, len);
+            line({a.x + int32_t(std::lround(ux * t)), a.y + int32_t(std::lround(uy * t))},
+                 {a.x + int32_t(std::lround(ux * e)), a.y + int32_t(std::lround(uy * e))}, col, w);
+        }
     }
 
     // A sector's outline: its arc and two radii.
@@ -286,6 +341,15 @@ inline void invalidate_ring(lv_obj_t* obj, lv_point_t c, int32_t r_in, int32_t r
             add(c.x - wo, c.x + wo);
         }
     }
+}
+
+// Invalidate `a` (relative to `obj`'s origin: screen coordinates for a
+// full-screen object, even while the screen slides).
+inline void invalidate_rect(lv_obj_t* obj, lv_area_t a) {
+    lv_area_t o;
+    lv_obj_get_coords(obj, &o);
+    lv_area_move(&a, o.x1, o.y1);
+    lv_obj_invalidate_area(obj, &a);
 }
 
 // Centre a label on a point (labels size to their text).

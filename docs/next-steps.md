@@ -73,8 +73,17 @@ few ms. What mattered, measured on the board:
 - Backdrop: the strip is 96 px wide (LVGL draws each tile separately: 32 px cost 36 ms a full
   screen, 96 px 27 ms) and the screen no longer fills its colour under it (14 ms).
 - Per full screen, for reference: flat fill 14 ms, RGB565 image 22 ms, tiled 96 px strip 27 ms.
-- Not done yet: the SENSORS page's yaw ring and the map and body run pages still redraw
-  everything each refresh, and could use the same treatment.
+- The map and body run pages and all six SENSORS pages now redraw only when what they show
+  changes, and only their drawing's region (`SensorPage::changed`, `draw::invalidate_rect`);
+  static parts are baked. The map draws from the view it invalidated for, not live telemetry
+  (a packet can land between the two). Idle, they all draw nothing.
+- Lines cost ~70 us each whatever their length, so traces go through `Painter::polyline`, which
+  simplifies them first (0.5 px). The map simplifies its trail in fixed blocks so old segments
+  never move. History went from 56 to 37 ms a reading, Flow from 43 to 29.
+- `Painter::dashed_line`: LVGL dashes only horizontal and vertical lines, so the map's line to
+  the target used to draw solid.
+- Still heavy, if it matters: the IMU page while yaw turns (~74 ms; ticks, marks and attitude
+  disc), Servos while the pose changes (~46 ms), and the radar while turning (~53 ms).
 
 ## The SENSORS protocol (Roz, between missions)
 

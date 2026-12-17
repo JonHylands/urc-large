@@ -135,6 +135,7 @@ void SensorSession::on_packet(const cJSON* packet) {
             for (int i = 0; i < 5; ++i) hist_[i][hist_next_] = v[i];
             hist_next_ = (hist_next_ + 1) % kHistory;
             hist_len_ = std::min(hist_len_ + 1, kHistory);
+            ++hist_count_;
             s_.raw = s_.rng;
             if (get_numbers(packet, "raw", v, 5)) std::copy(v, v + 5, s_.raw.begin());
         }
@@ -249,6 +250,16 @@ protected:
     SensorSession& session() { return *session_; }
     const RozSensors& s() const { return session_->sensors(); }
 
+    // Whether what a drawing shows (`now`, its inputs rounded to what can
+    // be seen) differs from what it showed last; remembers `now`. Pages
+    // redraw only then, and only their drawing's region: every page used
+    // to redraw the whole screen ten times a second.
+    static bool changed(std::vector<int32_t>& last, std::vector<int32_t> now) {
+        if (now == last) return false;
+        last = std::move(now);
+        return true;
+    }
+
     void refresh() {
         if (!built()) return;
         lv_obj_set_hidden(waiting_, session_->fresh());
@@ -277,7 +288,22 @@ public:
 protected:
     static constexpr int32_t kHeadX = kC, kHeadY = 236;
 
+    // The cones' box: every cone at full range (as on the radar page).
+    static constexpr lv_area_t kCones = {98, kHeadY - 142, 382, kHeadY + 44};
+
     void build_page(lv_obj_t* scr) override {
+        // The cones' backgrounds and obstacle lines never change: baked.
+        backdrop::bake(scr, kRoz, [](const Painter& p) {
+            for (int i = 0; i < 5; ++i) {
+                const float a = float(roz_topdown_geom::kSensors[i].angle);
+                p.wedge(origin(i), a, kConeHalf, kConeMax, kConeBg);
+            }
+            for (int i = 0; i < 5; ++i) {
+                const float a = float(roz_topdown_geom::kSensors[i].angle);
+                p.dashed_arc(origin(i), int32_t(kObstacleMm / kRangeMaxMm * kConeMax), a - kConeHalf, a + kConeHalf,
+                             3, palette().alert, LV_OPA_60);
+            }
+        });
         canvas_ = make_canvas(scr, &RangesPage::draw_cb, this);
         lv_obj_t* img = lv_image_create(scr);
         lv_image_set_src(img, &roz_topdown);
@@ -289,9 +315,12 @@ protected:
         }
         make_note(scr, "mm, averaged over 5 readings", 400);
         make_note(scr, "bright line = latest reading", 422);
+        drawn_.clear();
     }
 
     void refresh_page() override {
+        char buf[16];
+        std::vector<int32_t> sig = {s().has_ranges};
         for (int i = 0; i < 5; ++i) {
             lv_obj_set_hidden(values_[i], !s().has_ranges);
             lv_obj_set_hidden(raws_[i], !s().has_ranges);
@@ -299,22 +328,29 @@ protected:
             const float mm = s().rng[i];
             const auto& sn = roz_topdown_geom::kSensors[i];
             if (mm >= kRangeMaxMm) {
-                lv_label_set_text(values_[i], "clear");
+                set_text(values_[i], "clear");
             } else {
-                lv_label_set_text_fmt(values_[i], "%d", int(std::lround(mm)));
+                std::snprintf(buf, sizeof(buf), "%d", int(std::lround(mm)));
+                set_text(values_[i], buf);
             }
-            lv_obj_set_style_text_color(values_[i], range_color(mm), 0);
-            lv_label_set_text_fmt(raws_[i], "raw %d", int(std::lround(s().raw[i])));
+            set_text_color(values_[i], range_color(mm));
+            std::snprintf(buf, sizeof(buf), "raw %d", int(std::lround(s().raw[i])));
+            set_text(raws_[i], buf);
             float r = std::min(mm / kRangeMaxMm * kConeMax, kConeMax) + 24;
             if (sn.angle == 90 || sn.angle == -90) r = std::max(r, 80.0f);
             const lv_point_t c = polar(origin(i), float(sn.angle), r);
             place(values_[i], {c.x, c.y - 8});
             place(raws_[i], {c.x, c.y + 11});
+            sig.push_back(int32_t(std::lround(cone_px(mm))));
+            sig.push_back(int32_t(std::lround(cone_px(s().raw[i]))));
+            sig.push_back(int32_t(lv_color_to_u32(range_color(mm))));
         }
-        lv_obj_invalidate(canvas_);
+        if (changed(drawn_, std::move(sig))) invalidate_rect(canvas_, kCones);
     }
 
 private:
+    static float cone_px(float mm) { return std::min(mm, kRangeMaxMm) / kRangeMaxMm * kConeMax; }
+
     static lv_point_t origin(int i) {
         const auto& sn = roz_topdown_geom::kSensors[i];
         return {kHeadX + int32_t(std::lround(sn.dx)), kHeadY + int32_t(std::lround(sn.dy))};
@@ -323,29 +359,19 @@ private:
     static void draw_cb(lv_event_t* e) { static_cast<RangesPage*>(lv_event_get_user_data(e))->draw(painter_for(e)); }
 
     void draw(const Painter& p) {
-        const Palette& pal = palette();
-        for (int i = 0; i < 5; ++i) {
-            const float a = float(roz_topdown_geom::kSensors[i].angle);
-            p.wedge(origin(i), a, kConeHalf, kConeMax, kConeBg);
-        }
-        for (int i = 0; i < 5; ++i) {
-            const float a = float(roz_topdown_geom::kSensors[i].angle);
-            p.dashed_arc(origin(i), int32_t(kObstacleMm / kRangeMaxMm * kConeMax), a - kConeHalf, a + kConeHalf, 3,
-                         pal.alert, LV_OPA_60);
-        }
         if (!s().has_ranges) return;
         for (int i = 0; i < 5; ++i) {
             const float a = float(roz_topdown_geom::kSensors[i].angle);
             const float mm = s().rng[i];
-            const float r = std::min(mm, kRangeMaxMm) / kRangeMaxMm * kConeMax;
+            const float r = cone_px(mm);
             const lv_color_t col = range_color(mm);
             p.wedge(origin(i), a, kConeHalf, r, mix(kConeBg, col, 0.5f));  // 50% over the cone
             p.wedge_outline(origin(i), a, kConeHalf, r, col, 2);
-            const float raw = std::min(s().raw[i], kRangeMaxMm) / kRangeMaxMm * kConeMax;
-            p.arc(origin(i), int32_t(raw) + 1, 3, a - kConeHalf, a + kConeHalf, kText);
+            p.arc(origin(i), int32_t(cone_px(s().raw[i])) + 1, 3, a - kConeHalf, a + kConeHalf, kText);
         }
     }
 
+    std::vector<int32_t> drawn_;
     lv_obj_t* canvas_ = nullptr;
     lv_obj_t* values_[5] = {};
     lv_obj_t* raws_[5] = {};
@@ -362,6 +388,22 @@ protected:
     static constexpr const char* kNames[5] = {"F", "FL", "FR", "L", "R"};
 
     void build_page(lv_obj_t* scr) override {
+        // The panels and their obstacle lines never change: baked.
+        backdrop::bake(scr, kRoz, [](const Painter& p) {
+            for (int i = 0; i < 5; ++i) {
+                const int32_t y = kTop + i * kRow;
+                lv_draw_rect_dsc_t d;
+                lv_draw_rect_dsc_init(&d);
+                d.bg_color = kConeBg;
+                d.radius = 4;
+                const lv_area_t area = {kX0, y, kX1, y + kH};
+                lv_draw_rect(p.layer, &d, &area);
+                const int32_t thr = y + kH - int32_t(kObstacleMm / kRangeMaxMm * kH);
+                for (int32_t x = kX0; x < kX1; x += 6) {
+                    p.line({x, thr}, {std::min(x + 3, kX1), thr}, palette().alert, 1, LV_OPA_60);
+                }
+            }
+        });
         canvas_ = make_canvas(scr, &HistoryPage::draw_cb, this);
         make_title(scr, "RANGE HISTORY");
         for (int i = 0; i < 5; ++i) {
@@ -379,45 +421,45 @@ protected:
             lv_obj_set_pos(spans_[i], kX1 + 8, y + 24);
         }
         make_note(scr, "last 10 s \xE2\x80\xA2 min-max under each", 410);
+        drawn_.clear();
     }
 
     void refresh_page() override {
+        char buf[24];
         for (int i = 0; i < 5; ++i) {
             const auto h = session().history(i);
             if (h.empty()) {
-                lv_label_set_text(values_[i], "--");
-                lv_label_set_text(spans_[i], "");
+                set_text(values_[i], "--");
+                set_text(spans_[i], "");
                 continue;
             }
             const float now = h.back();
             if (now >= kRangeMaxMm) {
-                lv_label_set_text(values_[i], "clear");
+                set_text(values_[i], "clear");
             } else {
-                lv_label_set_text_fmt(values_[i], "%d", int(std::lround(now)));
+                std::snprintf(buf, sizeof(buf), "%d", int(std::lround(now)));
+                set_text(values_[i], buf);
             }
-            lv_obj_set_style_text_color(values_[i], range_color(now), 0);
+            set_text_color(values_[i], range_color(now));
             const auto [lo, hi] = std::minmax_element(h.begin(), h.end());
-            lv_label_set_text_fmt(spans_[i], "%d-%d", int(std::lround(*lo)), int(std::lround(*hi)));
+            std::snprintf(buf, sizeof(buf), "%d-%d", int(std::lround(*lo)), int(std::lround(*hi)));
+            set_text(spans_[i], buf);
         }
-        lv_obj_invalidate(canvas_);
+        // Each new reading moves every trace: redraw the panels.
+        if (changed(drawn_, {int32_t(session().history_count())})) {
+            for (int i = 0; i < 5; ++i) {
+                const int32_t y = kTop + i * kRow;
+                invalidate_rect(canvas_, {kX0, y - 1, kX1, y + kH + 1});
+            }
+        }
     }
 
 private:
     static void draw_cb(lv_event_t* e) { static_cast<HistoryPage*>(lv_event_get_user_data(e))->draw(painter_for(e)); }
 
     void draw(const Painter& p) {
-        const Palette& pal = palette();
         for (int i = 0; i < 5; ++i) {
             const int32_t y = kTop + i * kRow;
-            lv_draw_rect_dsc_t d;
-            lv_draw_rect_dsc_init(&d);
-            d.bg_color = kConeBg;
-            d.radius = 4;
-            const lv_point_t a = p.at({kX0, y}), b = p.at({kX1, y + kH});
-            const lv_area_t area = {a.x, a.y, b.x, b.y};
-            lv_draw_rect(p.layer, &d, &area);
-            const int32_t thr = y + kH - int32_t(kObstacleMm / kRangeMaxMm * kH);
-            for (int32_t x = kX0; x < kX1; x += 6) p.line({x, thr}, {std::min(x + 3, kX1), thr}, pal.alert, 1, LV_OPA_60);
             const auto h = session().history(i);
             if (h.size() < 2) continue;
             const lv_color_t col = range_color(h.back());
@@ -425,13 +467,13 @@ private:
             // Newest at the right edge; a full history spans the panel.
             const float step = float(kX1 - kX0) / (SensorSession::kHistory - 1);
             const float x0 = kX1 - step * float(h.size() - 1);
-            for (size_t k = 1; k < h.size(); ++k) {
-                p.line({int32_t(x0 + step * float(k - 1)), yof(h[k - 1])}, {int32_t(x0 + step * float(k)), yof(h[k])},
-                       col, 2);
-            }
+            std::vector<lv_point_t> pts(h.size());
+            for (size_t k = 0; k < h.size(); ++k) pts[k] = {int32_t(x0 + step * float(k)), yof(h[k])};
+            p.polyline(pts, col, 2);
         }
     }
 
+    std::vector<int32_t> drawn_;
     lv_obj_t* canvas_ = nullptr;
     lv_obj_t* values_[5] = {};
     lv_obj_t* spans_[5] = {};
@@ -448,6 +490,11 @@ protected:
     static constexpr int32_t kR = 92;
 
     void build_page(lv_obj_t* scr) override {
+        // The yaw ring's band and the index never move: baked.
+        backdrop::bake(scr, kRoz, [](const Painter& p) {
+            p.ring({kC, kC}, 226 + 12, 24, kRing);
+            p.triangle({kC, 28}, {kC - 8, 40}, {kC + 8, 40}, palette().title);
+        });
         canvas_ = make_canvas(scr, &ImuPage::draw_cb, this);
         make_title(scr, "IMU", 44);
         yaw_ = make_label(scr, &lv_font_montserrat_28, kText);
@@ -461,21 +508,36 @@ protected:
         lv_obj_t* cal = make_button(scr, "CALIBRATE", 180, 44, 338, nullptr, nullptr);
         lv_obj_add_state(cal, LV_STATE_DISABLED);
         make_note(scr, "needs the BNO085 head", 392);
+        ring_drawn_.clear();
+        disc_drawn_.clear();
     }
 
     void refresh_page() override {
+        char buf[16];
         if (s().has_imu) {
-            lv_label_set_text_fmt(yaw_, "%d\xC2\xB0", int(std::lround(wrap360(s().yaw))) % 360);
-            lv_label_set_text_fmt(pitch_, "%d\xC2\xB0", int(std::lround(s().pitch)));
-            lv_label_set_text_fmt(roll_, "%d\xC2\xB0", int(std::lround(s().roll)));
+            std::snprintf(buf, sizeof(buf), "%d\xC2\xB0", int(std::lround(wrap360(s().yaw))) % 360);
+            set_text(yaw_, buf);
+            std::snprintf(buf, sizeof(buf), "%d\xC2\xB0", int(std::lround(s().pitch)));
+            set_text(pitch_, buf);
+            std::snprintf(buf, sizeof(buf), "%d\xC2\xB0", int(std::lround(s().roll)));
+            set_text(roll_, buf);
         } else {
-            lv_label_set_text(yaw_, "--");
-            lv_label_set_text(pitch_, "--");
-            lv_label_set_text(roll_, "--");
+            set_text(yaw_, "--");
+            set_text(pitch_, "--");
+            set_text(roll_, "--");
         }
         lv_obj_update_layout(yaw_);
         lv_obj_align_to(yaw_tag_, yaw_, LV_ALIGN_OUT_LEFT_BOTTOM, -8, -5);
-        lv_obj_invalidate(canvas_);
+        // The ring's ticks and marks when the yaw moves a degree; the disc
+        // when pitch or roll moves a tenth.
+        const bool imu = s().has_imu;
+        if (changed(ring_drawn_, {imu ? int32_t(std::lround(wrap360(s().yaw))) % 360 : -1})) {
+            invalidate_ring(canvas_, {kC, kC}, 188, 240);
+        }
+        if (changed(disc_drawn_, {imu ? int32_t(std::lround(s().pitch * 10)) : INT32_MIN,
+                                  imu ? int32_t(std::lround(s().roll * 10)) : INT32_MIN})) {
+            invalidate_rect(canvas_, {kDisc.x - kR - 9, kDisc.y - kR - 9, kDisc.x + kR + 9, kDisc.y + kR + 9});
+        }
     }
 
 private:
@@ -495,8 +557,8 @@ private:
         const Palette& pal = palette();
         const lv_point_t c = {kC, kC};
         const float h = s().has_imu ? s().yaw : 0;
-        // Yaw ring: the dial turns so Roz's yaw is under the index at the top.
-        p.ring(c, 226 + 12, 24, kRing);
+        // Yaw ring (its band is baked): the dial turns so Roz's yaw is under
+        // the index at the top.
         for (int d = 0; d < 360; d += 10) {
             const float a = float(d) - h;
             const bool major = d % 30 == 0;
@@ -508,7 +570,6 @@ private:
             if (a < 30 || a > 330) continue;  // keep clear of the title
             p.text(polar(c, a, 203), kMarks[i], &lv_font_montserrat_14, i == 0 ? pal.alert : kTickMajor);
         }
-        p.triangle({kC, 28}, {kC - 8, 40}, {kC + 8, 40}, pal.title);
         draw_attitude(p, kDisc, kR, s().has_imu ? s().pitch : 0, s().has_imu ? s().roll : 0);
     }
 
@@ -517,6 +578,7 @@ private:
     lv_obj_t* yaw_tag_ = nullptr;
     lv_obj_t* pitch_ = nullptr;
     lv_obj_t* roll_ = nullptr;
+    std::vector<int32_t> ring_drawn_, disc_drawn_;
 };
 
 // ---- 4. flow: the added-up flow as a trace, this reading as an arrow ----
@@ -531,7 +593,15 @@ protected:
     static constexpr float kRadius = 150;   // the trace is scaled to fit inside this
 
     void build_page(lv_obj_t* scr) override {
+        // The rings and axes never change: baked.
+        backdrop::bake(scr, kRoz, [](const Painter& p) {
+            for (int r = 50; r <= 150; r += 50) p.ring(kO, r + 1, 2, kRing);
+            p.line({kO.x - 160, kO.y}, {kO.x + 160, kO.y}, kRing, 2);
+            p.line({kO.x, kO.y - 160}, {kO.x, kO.y + 160}, kRing, 2);
+            p.square(kO, 5, kText, 2);
+        });
         canvas_ = make_canvas(scr, &FlowPage::draw_cb, this);
+        drawn_.clear();
         make_title(scr, "FLOW");
         lv_obj_set_clickable(scr, true);
         lv_obj_add_event_cb(
@@ -555,57 +625,82 @@ protected:
     }
 
     void refresh_page() override {
+        char buf[16];
         if (s().has_flow) {
-            lv_label_set_text_fmt(values_[0], "%+d", int(std::lround(s().flow_dx)));
-            lv_label_set_text_fmt(values_[1], "%+d", int(std::lround(s().flow_dy)));
+            std::snprintf(buf, sizeof(buf), "%+d", int(std::lround(s().flow_dx)));
+            set_text(values_[0], buf);
+            std::snprintf(buf, sizeof(buf), "%+d", int(std::lround(s().flow_dy)));
+            set_text(values_[1], buf);
             const float t = session().flow_total();
             if (t < 1000) {
-                lv_label_set_text_fmt(values_[2], "%d", int(std::lround(t)));
+                std::snprintf(buf, sizeof(buf), "%d", int(std::lround(t)));
             } else {
-                lv_label_set_text_fmt(values_[2], "%.1fk", t / 1000);
+                std::snprintf(buf, sizeof(buf), "%.1fk", t / 1000);
             }
+            set_text(values_[2], buf);
         } else {
-            for (auto* v : values_) lv_label_set_text(v, "--");
+            for (auto* v : values_) set_text(v, "--");
         }
-        lv_obj_invalidate(canvas_);
+        // The trace stays inside kRadius; the arrow can reach past it.
+        const auto& tr = session().flow_trace();
+        const Trace now = trace();
+        const lv_point_t tip = now.tip;
+        if (changed(drawn_, {int32_t(tr.size()), now.end.x, now.end.y, tip.x, tip.y, int32_t(now.k * 1000),
+                             s().has_flow})) {
+            lv_area_t a = {kO.x - 160, kO.y - 160, kO.x + 160, kO.y + 160};
+            for (const lv_point_t q : {tip, last_tip_}) {
+                a.x1 = std::min(a.x1, q.x - 12), a.y1 = std::min(a.y1, q.y - 12);
+                a.x2 = std::max(a.x2, q.x + 12), a.y2 = std::max(a.y2, q.y + 12);
+            }
+            invalidate_rect(canvas_, a);
+            last_tip_ = tip;
+        }
     }
 
 private:
-    static void draw_cb(lv_event_t* e) { static_cast<FlowPage*>(lv_event_get_user_data(e))->draw(painter_for(e)); }
+    struct Trace {
+        float k;          // scale: the trace fits inside kRadius (never scaled up)
+        lv_point_t end;   // where the trace ends, on screen
+        lv_point_t tip;   // the arrow's tip (this reading's motion, 2 px per count)
+    };
 
-    void draw(const Painter& p) {
-        const Palette& pal = palette();
-        for (int r = 50; r <= 150; r += 50) p.ring(kO, r + 1, 2, kRing);
-        p.line({kO.x - 160, kO.y}, {kO.x + 160, kO.y}, kRing, 2);
-        p.line({kO.x, kO.y - 160}, {kO.x, kO.y + 160}, kRing, 2);
-        p.square(kO, 5, kText, 2);
-
-        // Sensor x to the right, y up. Scale the trace down to fit (never up).
+    Trace trace() {
         const auto& tr = session().flow_trace();
         float far = 1;
         for (const auto& q : tr) far = std::max(far, std::hypot(q.x, q.y));
         const float k = std::min(1.0f, kRadius / far);
-        const auto at = [&](float x, float y) {
-            return lv_point_t{kO.x + int32_t(std::lround(x * k)), kO.y - int32_t(std::lround(y * k))};
-        };
-        lv_point_t prev = kO;
-        for (const auto& q : tr) {
-            const lv_point_t pt = at(q.x, q.y);
-            p.line(prev, pt, pal.label, 3);
-            prev = pt;
-        }
+        const lv_point_t end = tr.empty() ? kO : at(tr.back().x, tr.back().y, k);
+        const lv_point_t tip = {end.x + int32_t(std::lround(s().flow_dx * 2)),
+                                end.y - int32_t(std::lround(s().flow_dy * 2))};
+        return {k, end, tip};
+    }
+
+    // Sensor x to the right, y up.
+    static lv_point_t at(float x, float y, float k) {
+        return {kO.x + int32_t(std::lround(x * k)), kO.y - int32_t(std::lround(y * k))};
+    }
+
+    static void draw_cb(lv_event_t* e) { static_cast<FlowPage*>(lv_event_get_user_data(e))->draw(painter_for(e)); }
+
+    void draw(const Painter& p) {
+        const Palette& pal = palette();
+        const Trace t = trace();
+        std::vector<lv_point_t> pts = {kO};
+        for (const auto& q : session().flow_trace()) pts.push_back(at(q.x, q.y, t.k));
+        p.polyline(pts, pal.label, 3);
+        const lv_point_t prev = pts.back();
         if (!s().has_flow) return;
-        // This reading's motion, from the end of the trace (2 px per count).
         const float dx = s().flow_dx, dy = s().flow_dy;
-        const lv_point_t tip = {prev.x + int32_t(std::lround(dx * 2)), prev.y - int32_t(std::lround(dy * 2))};
         if (std::hypot(dx, dy) >= 1) {
-            p.line(prev, tip, pal.title, 4);
+            p.line(prev, t.tip, pal.title, 4);
             const float ang = std::atan2(dx, dy) / kDegToRad;  // 0 = up, clockwise
-            p.triangle(polar(tip, ang, 8), polar(tip, ang + 140, 9), polar(tip, ang - 140, 9), pal.title);
+            p.triangle(polar(t.tip, ang, 8), polar(t.tip, ang + 140, 9), polar(t.tip, ang - 140, 9), pal.title);
         }
         p.disc(prev, 5, pal.title);
     }
 
+    std::vector<int32_t> drawn_;
+    lv_point_t last_tip_ = kO;
     lv_obj_t* canvas_ = nullptr;
     lv_obj_t* values_[3] = {};
 };
@@ -625,7 +720,16 @@ protected:
     static float angle(float v) { return -120 + (std::clamp(v, kMin, kMax) - kMin) / (kMax - kMin) * 240; }
 
     void build_page(lv_obj_t* scr) override {
+        // The gauge's scale and zones and the lamp's rim never change: baked.
+        backdrop::bake(scr, kRoz, [](const Painter& p) {
+            const Palette& pal = palette();
+            p.arc(kG, kR + 9, 18, -120, 120, kRing, LV_OPA_COVER, true);
+            p.arc(kG, kR + 9, 18, -120, angle(kCutoff), pal.alert, LV_OPA_50);
+            p.arc(kG, kR + 9, 18, angle(kCutoff), angle(kLow), pal.warning, LV_OPA_40);
+            p.disc(kLamp, 30, kConeBg, LV_OPA_COVER, 3, pal.button);
+        });
         canvas_ = make_canvas(scr, &PowerPage::draw_cb, this);
+        drawn_.clear();
         make_title(scr, "POWER");
         lv_obj_t* n = make_label(scr, &lv_font_montserrat_14, kDim);
         lv_label_set_text(n, "SERVO BUS");
@@ -653,18 +757,27 @@ protected:
 
     void refresh_page() override {
         const Palette& pal = palette();
+        char buf[16];
         if (s().has_volts) {
-            lv_label_set_text_fmt(volts_, "%.1f V", s().volts);
+            std::snprintf(buf, sizeof(buf), "%.1f V", s().volts);
+            set_text(volts_, buf);
         } else {
-            lv_label_set_text(volts_, "--");
+            set_text(volts_, "--");
         }
         const bool wall = s().power == "wall";
-        lv_label_set_text(source_icon_, s().power.empty() ? "" : (wall ? LV_SYMBOL_CHARGE : LV_SYMBOL_BATTERY_3));
-        lv_obj_set_style_text_color(source_icon_, wall ? pal.title : pal.good, 0);
-        lv_label_set_text(source_, s().power.empty() ? "--" : s().power.c_str());
-        lv_label_set_text(button_, !s().has_button ? "--" : (s().button ? "PRESSED" : "released"));
-        lv_obj_set_style_text_color(button_, s().button ? pal.title : kText, 0);
-        lv_obj_invalidate(canvas_);
+        set_text(source_icon_, s().power.empty() ? "" : (wall ? LV_SYMBOL_CHARGE : LV_SYMBOL_BATTERY_3));
+        set_text_color(source_icon_, wall ? pal.title : pal.good);
+        set_text(source_, s().power.empty() ? "--" : s().power.c_str());
+        set_text(button_, !s().has_button ? "--" : (s().button ? "PRESSED" : "released"));
+        set_text_color(button_, s().button ? pal.title : kText);
+        const bool on = s().has_volts && s().volts > kMin;
+        if (changed(gauge_drawn_, {on ? int32_t(std::lround(angle(s().volts))) : INT32_MIN,
+                                   on ? int32_t(lv_color_to_u32(volts_color(s().volts))) : 0})) {
+            invalidate_rect(canvas_, {kG.x - kR - 12, kG.y - kR - 12, kG.x + kR + 12, kG.y + kR / 2 + 20});
+        }
+        if (changed(drawn_, {s().has_button && s().button})) {
+            invalidate_rect(canvas_, {kLamp.x - 19, kLamp.y - 19, kLamp.x + 19, kLamp.y + 19});
+        }
     }
 
 private:
@@ -672,16 +785,13 @@ private:
 
     void draw(const Painter& p) {
         const Palette& pal = palette();
-        p.arc(kG, kR + 9, 18, -120, 120, kRing, LV_OPA_COVER, true);
-        p.arc(kG, kR + 9, 18, -120, angle(kCutoff), pal.alert, LV_OPA_50);
-        p.arc(kG, kR + 9, 18, angle(kCutoff), angle(kLow), pal.warning, LV_OPA_40);
         if (s().has_volts && s().volts > kMin) {
             p.arc(kG, kR + 9, 18, -120, angle(s().volts), volts_color(s().volts), LV_OPA_COVER, true);
         }
-        p.disc(kLamp, 30, kConeBg, LV_OPA_COVER, 3, palette().button);
         p.disc(kLamp, 18, s().has_button && s().button ? pal.title : kRing);
     }
 
+    std::vector<int32_t> drawn_, gauge_drawn_;
     lv_obj_t* canvas_ = nullptr;
     lv_obj_t* volts_ = nullptr;
     lv_obj_t* source_icon_ = nullptr;
@@ -853,33 +963,38 @@ protected:
 
     void refresh_page() override {
         const RozServos& sv = session().servos();
+        char buf[64];
         for (int i = 0; i < RozServos::kCount; ++i) {
             lv_obj_t* l = temps_[i];
             if (!l) continue;
             if (sv.has) {
-                lv_label_set_text_fmt(l, "%d\xC2\xB0", sv.temp[i]);
-                lv_obj_set_style_text_color(l, temp_color(sv.temp[i]), 0);
+                std::snprintf(buf, sizeof(buf), "%d\xC2\xB0", sv.temp[i]);
+                set_text(l, buf);
+                set_text_color(l, temp_color(sv.temp[i]));
             } else {
-                lv_label_set_text(l, "--");
-                lv_obj_set_style_text_color(l, kDim, 0);
+                set_text(l, "--");
+                set_text_color(l, kDim);
             }
         }
         const auto temp_text = [&](int id) {
             if (!sv.has) return std::string("#ECEFF1 --#");
-            char buf[24];
+            char t[24];
             const lv_color32_t c = lv_color_to_32(temp_color(sv.temp[id - 1]), LV_OPA_COVER);
-            std::snprintf(buf, sizeof(buf), "#%02X%02X%02X %d\xC2\xB0#", c.red, c.green, c.blue, sv.temp[id - 1]);
-            return std::string(buf);
+            std::snprintf(t, sizeof(t), "#%02X%02X%02X %d\xC2\xB0#", c.red, c.green, c.blue, sv.temp[id - 1]);
+            return std::string(t);
         };
-        lv_label_set_text_fmt(head_label_, "head %s %s", temp_text(13).c_str(), temp_text(16).c_str());
-        lv_label_set_text_fmt(tail_label_, "tail %s %s", temp_text(14).c_str(), temp_text(15).c_str());
+        std::snprintf(buf, sizeof(buf), "head %s %s", temp_text(13).c_str(), temp_text(16).c_str());
+        set_text(head_label_, buf);
+        std::snprintf(buf, sizeof(buf), "tail %s %s", temp_text(14).c_str(), temp_text(15).c_str());
+        set_text(tail_label_, buf);
 
-        lv_label_set_text(torque_label_, session().any_torque() || !sv.has ? "RELAX ALL" : "TORQUE ON");
+        set_text(torque_label_, session().any_torque() || !sv.has ? "RELAX ALL" : "TORQUE ON");
         if (sv.has) {
             const auto [lo, hi] = std::minmax_element(sv.volts.begin(), sv.volts.end());
-            lv_label_set_text_fmt(bus_, "bus %.1f-%.1f V", *lo, *hi);
+            std::snprintf(buf, sizeof(buf), "bus %.1f-%.1f V", *lo, *hi);
+            set_text(bus_, buf);
         } else {
-            lv_label_set_text(bus_, "");
+            set_text(bus_, "");
         }
 
         // Pose, and ease the drawing's centre toward the new pose's bounding box.
@@ -905,8 +1020,29 @@ protected:
         int32_t tx_label = tj.x + 16;
         if (tx_label + tw > 330) tx_label = tj.x - 16 - tw;   // the RR card is to the right
         lv_obj_set_pos(tail_label_, std::max<int32_t>(tx_label, 146), tj.y + 4);
-        lv_obj_invalidate(legs_);
-        lv_obj_invalidate(dots_);
+
+        // Redraw Roz when the pose (as drawn, to the pixel) or a servo's
+        // colour or torque changes.
+        std::vector<int32_t> sig = {c0.x, c0.y, sv.has};
+        for (int i = 0; i < 4; ++i) {
+            for (const Vec v : {pose_.hip[i], pose_.foot[i]}) {
+                const lv_point_t q = screen(v);
+                sig.push_back(q.x), sig.push_back(q.y);
+            }
+        }
+        for (const Vec v : {pose_.tail_joint, pose_.tail_tip}) {
+            const lv_point_t q = screen(v);
+            sig.push_back(q.x), sig.push_back(q.y);
+        }
+        sig.push_back(int32_t(std::lround(pose_.head_yaw * 10)));
+        for (int i = 0; i < RozServos::kCount; ++i) {
+            sig.push_back(sv.has ? int32_t(lv_color_to_u32(temp_color(sv.temp[i]))) : 0);
+            sig.push_back(sv.has && sv.torque[i]);
+        }
+        if (changed(drawn_, std::move(sig))) {
+            lv_obj_invalidate(legs_);
+            lv_obj_invalidate(dots_);
+        }
     }
 
 private:
@@ -978,6 +1114,7 @@ private:
     lv_obj_t* torque_label_ = nullptr;
     lv_obj_t* bus_ = nullptr;
     Pose pose_;
+    std::vector<int32_t> drawn_;
     bool placed_ = false;
     float cx_ = kC, cy_ = kC;  // screen position of the body centre
 };

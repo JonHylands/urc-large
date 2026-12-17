@@ -60,6 +60,7 @@ public:
 
     // Averaged range history for sensor i (F, FL, FR, L, R), oldest first.
     std::vector<float> history(int i) const;
+    uint32_t history_count() const { return hist_count_; }  // readings so far: changes with each one
 
     // The flow sensor's readings added up since opening (or the last clear).
     struct FlowPoint {
@@ -86,6 +87,7 @@ private:
     RozServos servos_;
     std::array<std::array<float, kHistory>, 5> hist_{};
     int hist_len_ = 0, hist_next_ = 0;
+    uint32_t hist_count_ = 0;
     std::vector<FlowPoint> trace_;
     float flow_x_ = 0, flow_y_ = 0, flow_total_ = 0;
 };

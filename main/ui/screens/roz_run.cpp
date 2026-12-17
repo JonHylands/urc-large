@@ -204,13 +204,15 @@ private:
         lv_obj_set_hidden(overlay_, !session_->paused());
         if (session_->paused()) {
             const int64_t s = session_->elapsed_ms() / 1000;
+            char buf[64];
             if (s == 0) {
-                lv_label_set_text_fmt(overlay_info_, "%s", session_->mission().c_str());
+                std::snprintf(buf, sizeof(buf), "%s", session_->mission().c_str());
             } else {
-                lv_label_set_text_fmt(overlay_info_, "%s  %02d:%02d so far", session_->mission().c_str(),
-                                      int(s / 60), int(s % 60));
+                std::snprintf(buf, sizeof(buf), "%s  %02d:%02d so far", session_->mission().c_str(), int(s / 60),
+                              int(s % 60));
             }
-            lv_label_set_text(overlay_hint_, s == 0 ? "tap anywhere to start" : "tap anywhere to walk");
+            set_text(overlay_info_, buf);
+            set_text(overlay_hint_, s == 0 ? "tap anywhere to start" : "tap anywhere to walk");
         }
     }
 
@@ -527,6 +529,7 @@ public:
 protected:
     void build_page(lv_obj_t* scr) override {
         const Palette& pal = palette();
+        first_ = true;  // a fresh screen draws everything
         canvas_ = make_canvas(scr, &MapPage::draw_cb, this);
         title_ = make_label(scr, &lv_font_montserrat_20, pal.title);
         lv_obj_align(title_, LV_ALIGN_TOP_MID, 0, 40);
@@ -560,26 +563,27 @@ protected:
         const comms::Telemetry& tm = t();
         std::string title = session().mission();
         for (auto& ch : title) ch = char(std::toupper(static_cast<unsigned char>(ch)));
-        lv_label_set_text(title_, title.c_str());
+        set_text(title_, title.c_str());
 
         fit();
         char buf[16];
         std::snprintf(buf, sizeof(buf), "%g m", grid_m_);
-        lv_label_set_text(scale_, buf);
+        set_text(scale_, buf);
         // Beside the bar (centred on the screen), not on it.
         lv_obj_set_pos(scale_, kC + int32_t(grid_m_ * ppm_ / 2) + 8, 87);
 
-        lv_label_set_text(stats_[0], metres_text(session().walked_mm()).c_str());
+        set_text(stats_[0], metres_text(session().walked_mm()).c_str());
         if (has_target(tm) && tm.has_pos) {
-            lv_label_set_text(stats_[1], metres_text(std::hypot(tm.tx - tm.x, tm.ty - tm.y)).c_str());
+            set_text(stats_[1], metres_text(std::hypot(tm.tx - tm.x, tm.ty - tm.y)).c_str());
         } else {
-            lv_label_set_text(stats_[1], "--");
+            set_text(stats_[1], "--");
         }
-        lv_label_set_text_fmt(stats_[2], "%dx", session().avoided());
+        std::snprintf(buf, sizeof(buf), "%dx", session().avoided());
+        set_text(stats_[2], buf);
 
         lv_obj_set_hidden(target_, !has_target(tm));
         if (has_target(tm)) {
-            lv_label_set_text(target_, tm.target_name.empty() ? "TARGET" : tm.target_name.c_str());
+            set_text(target_, tm.target_name.empty() ? "TARGET" : tm.target_name.c_str());
             const lv_point_t s = to_screen(tm.tx, tm.ty);
             place(target_, {s.x, s.y + 28});
         }
@@ -588,8 +592,75 @@ protected:
         // A target at the start (heading home) is labelled already.
         const bool target_at_start = has_target(tm) && std::hypot(tm.tx, tm.ty) < 300;
         lv_obj_set_hidden(start_, target_at_start);
-        lv_obj_invalidate(canvas_);
+        invalidate_changes();
     }
+
+private:
+    // What the map shows, in screen terms: redraw when it changes.
+    struct View {
+        float cx = 0, cy = 0, ppm = 0;
+        size_t trail = 0, reached = 0;
+        bool target = false, pos = false;
+        lv_point_t at_target = {}, at_roz = {}, at_last = {};  // target, Roz, the trail's last point
+        int heading = 0;
+        float heading_deg = 0;
+    };
+
+    View view() {
+        const comms::Telemetry& tm = t();
+        View v;
+        v.cx = cx_, v.cy = cy_, v.ppm = ppm_;
+        v.trail = session().trail().size();
+        v.reached = session().reached().size();
+        v.target = has_target(tm);
+        if (v.target) v.at_target = to_screen(tm.tx, tm.ty);
+        v.pos = tm.has_pos;
+        if (v.pos) v.at_roz = to_screen(tm.x, tm.y);
+        if (v.trail) v.at_last = to_screen(session().trail().back().x, session().trail().back().y);
+        v.heading_deg = tm.has_heading ? tm.heading : 0;
+        v.heading = int(std::lround(v.heading_deg));
+        return v;
+    }
+
+    // A new scale, centre, target or waypoint redraws the whole map. Roz
+    // moving within it redraws only around its arrow, the trail's live end
+    // and the dashed line to the target, old and new. The map is drawn from
+    // this view, not the live telemetry: a packet can arrive between this
+    // and the redraw, and must not draw where nothing was invalidated.
+    void invalidate_changes() {
+        const View v = view();
+        const View& d = drawn_;
+        auto same = [](lv_point_t a, lv_point_t b) { return a.x == b.x && a.y == b.y; };
+        if (v.cx != d.cx || v.cy != d.cy || v.ppm != d.ppm || v.reached != d.reached || v.target != d.target ||
+            v.pos != d.pos || !same(v.at_target, d.at_target) || v.trail < d.trail || first_) {
+            lv_obj_invalidate(canvas_);
+        } else if (!same(v.at_roz, d.at_roz) || v.heading != d.heading || v.trail != d.trail ||
+                   !same(v.at_last, d.at_last)) {
+            lv_area_t box = {LV_COORD_MAX, LV_COORD_MAX, LV_COORD_MIN, LV_COORD_MIN};
+            auto grow = [&box](lv_point_t p, int32_t r) {
+                box.x1 = std::min(box.x1, p.x - r), box.y1 = std::min(box.y1, p.y - r);
+                box.x2 = std::max(box.x2, p.x + r), box.y2 = std::max(box.y2, p.y + r);
+            };
+            grow(d.at_roz, kArrowR), grow(v.at_roz, kArrowR);
+            grow(d.at_last, 4), grow(v.at_last, 4);
+            invalidate(box);
+            if (v.target) {  // the dashed line, each end
+                lv_area_t old_line = {std::min(d.at_roz.x, d.at_target.x) - 3, std::min(d.at_roz.y, d.at_target.y) - 3,
+                                      std::max(d.at_roz.x, d.at_target.x) + 3, std::max(d.at_roz.y, d.at_target.y) + 3};
+                lv_area_t new_line = {std::min(v.at_roz.x, v.at_target.x) - 3, std::min(v.at_roz.y, v.at_target.y) - 3,
+                                      std::max(v.at_roz.x, v.at_target.x) + 3, std::max(v.at_roz.y, v.at_target.y) + 3};
+                invalidate(old_line);
+                invalidate(new_line);
+            }
+        }
+        drawn_ = v;
+        first_ = false;
+    }
+
+    void invalidate(lv_area_t a) { invalidate_rect(canvas_, a); }
+
+    static constexpr size_t kTrailBlock = 32;
+    static constexpr int32_t kArrowR = 20;  // Roz's arrow, and the trail's width, around its position
 
 private:
     // Choose a scale and centre so the trail, start, target and Roz all fit.
@@ -629,7 +700,7 @@ private:
 
     void draw(const Painter& p) {
         const Palette& pal = palette();
-        const comms::Telemetry& tm = t();
+        const View& v = drawn_;
 
         // Grid, aligned to whole grid steps in Roz's frame.
         const float step = grid_m_ * ppm_;
@@ -646,43 +717,42 @@ private:
         p.line({s0, 90}, {s0, 102}, kText, 2);
         p.line({s1, 90}, {s1, 102}, kText, 2);
 
-        // Trail.
+        // Trail, as far as the view has it.
         const auto& trail = session().trail();
-        for (size_t i = 1; i < trail.size(); ++i) {
+        const size_t n = std::min(v.trail, trail.size());
+        // Simplified (Painter::polyline) in blocks of kTrailBlock points. A
+        // full block never changes, so neither does its simplification; the
+        // last, growing block is drawn point to point, so a new point only
+        // adds a segment where the map was invalidated for it.
+        std::vector<lv_point_t> pts;
+        const size_t full = n == 0 ? 0 : (n - 1) / kTrailBlock * kTrailBlock;
+        for (size_t b = 0; b < full; b += kTrailBlock) {
+            pts.clear();
+            for (size_t i = b; i <= b + kTrailBlock; ++i) pts.push_back(to_screen(trail[i].x, trail[i].y));
+            p.polyline(pts, pal.label, 4, LV_OPA_80);
+        }
+        for (size_t i = full + 1; i < n; ++i) {
             p.line(to_screen(trail[i - 1].x, trail[i - 1].y), to_screen(trail[i].x, trail[i].y), pal.label, 4,
                    LV_OPA_80);
         }
-        if (tm.has_pos && !trail.empty()) p.line(to_screen(trail.back().x, trail.back().y), to_screen(tm.x, tm.y),
-                                                 pal.label, 4, LV_OPA_80);
+        if (v.pos && n > 0) p.line(v.at_last, v.at_roz, pal.label, 4, LV_OPA_80);
 
         p.square(o, 9, kText, 3);  // start
-        for (const auto& c : session().reached()) {
-            p.disc(to_screen(c.at.x, c.at.y), 8, lv_color_black(), LV_OPA_TRANSP, 2, pal.title);
+        const auto& reached = session().reached();
+        for (size_t i = 0; i < std::min(v.reached, reached.size()); ++i) {
+            p.disc(to_screen(reached[i].at.x, reached[i].at.y), 8, lv_color_black(), LV_OPA_TRANSP, 2, pal.title);
         }
 
-        if (has_target(tm)) {
-            const lv_point_t s = to_screen(tm.tx, tm.ty);
-            p.disc(s, 16, lv_color_black(), LV_OPA_TRANSP, 2, pal.title);
-            p.disc(s, 6, pal.title);
-            if (tm.has_pos) {
-                const lv_point_t r = to_screen(tm.x, tm.y);
-                lv_draw_line_dsc_t d;
-                lv_draw_line_dsc_init(&d);
-                const lv_point_t a = p.at(r), b = p.at(s);
-                d.p1 = {a.x, a.y};
-                d.p2 = {b.x, b.y};
-                d.color = pal.title;
-                d.width = 2;
-                d.dash_width = 4;
-                d.dash_gap = 6;
-                lv_draw_line(p.layer, &d);
-            }
+        if (v.target) {
+            p.disc(v.at_target, 16, lv_color_black(), LV_OPA_TRANSP, 2, pal.title);
+            p.disc(v.at_target, 6, pal.title);
+            if (v.pos) p.dashed_line(v.at_roz, v.at_target, pal.title, 2, 6, 6);
         }
 
         // Roz: an arrow along its heading (same frame as the positions).
-        if (tm.has_pos) {
-            const lv_point_t r = to_screen(tm.x, tm.y);
-            const float h = (tm.has_heading ? tm.heading : 0) + 90;  // Roz 0 = +x = screen right
+        if (v.pos) {
+            const lv_point_t r = v.at_roz;
+            const float h = v.heading_deg + 90;  // Roz 0 = +x = screen right
             const lv_point_t tip = polar(r, h, 16), back = polar(r, h, -6);
             const lv_point_t l = polar(r, h - 145, 14), rr = polar(r, h + 145, 14);
             p.triangle(tip, l, back, kRoz);
@@ -698,6 +768,8 @@ private:
     lv_obj_t* start_ = nullptr;
     lv_obj_t* stats_[3] = {};
     float cx_ = 0, cy_ = 0, ppm_ = 40, grid_m_ = 1;
+    View drawn_;
+    bool first_ = true;
 };
 
 // ---------------------------------------------------------------------------
@@ -712,6 +784,7 @@ protected:
     void build_page(lv_obj_t* scr) override {
         const Palette& pal = palette();
         canvas_ = make_canvas(scr, &BodyPage::draw_cb, this);
+        drawn_pitch_ = drawn_roll_ = INT32_MIN;  // a fresh screen draws everything
         lv_obj_t* title = make_label(scr, &lv_font_montserrat_20, pal.title);
         lv_label_set_text(title, "BODY");
         lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 40);
@@ -744,33 +817,49 @@ protected:
     void refresh_page() override {
         const Palette& pal = palette();
         const comms::Telemetry& tm = t();
+        char buf[32];
         if (tm.has_attitude) {
-            lv_label_set_text_fmt(pitch_, "%d\xC2\xB0", int(std::lround(tm.pitch)));
-            lv_label_set_text_fmt(roll_, "%d\xC2\xB0", int(std::lround(tm.roll)));
+            std::snprintf(buf, sizeof(buf), "%d\xC2\xB0", int(std::lround(tm.pitch)));
+            set_text(pitch_, buf);
+            std::snprintf(buf, sizeof(buf), "%d\xC2\xB0", int(std::lround(tm.roll)));
+            set_text(roll_, buf);
         } else {
-            lv_label_set_text(pitch_, "--");
-            lv_label_set_text(roll_, "--");
+            set_text(pitch_, "--");
+            set_text(roll_, "--");
         }
         if (tm.has_volts) {
-            lv_label_set_text_fmt(cells_[0], "%.1f V", tm.volts);
-            lv_obj_set_style_text_color(cells_[0], tm.volts < 10.5f ? pal.alert : (tm.volts < 11.1f ? pal.warning : pal.good), 0);
+            std::snprintf(buf, sizeof(buf), "%.1f V", tm.volts);
+            set_text(cells_[0], buf);
+            set_text_color(cells_[0], tm.volts < 10.5f ? pal.alert : (tm.volts < 11.1f ? pal.warning : pal.good));
         } else {
-            lv_label_set_text(cells_[0], "--");
+            set_text(cells_[0], "--");
         }
         if (tm.has_hottest) {
-            lv_label_set_text_fmt(cells_[1], "%d\xC2\xB0" "C  #%d", int(std::lround(tm.hottest_c)), tm.hottest_id);
-            lv_obj_set_style_text_color(cells_[1], tm.hottest_c >= 65 ? pal.alert : (tm.hottest_c >= 50 ? pal.warning : pal.good), 0);
+            std::snprintf(buf, sizeof(buf), "%d\xC2\xB0" "C  #%d", int(std::lround(tm.hottest_c)), tm.hottest_id);
+            set_text(cells_[1], buf);
+            set_text_color(cells_[1], tm.hottest_c >= 65 ? pal.alert : (tm.hottest_c >= 50 ? pal.warning : pal.good));
         } else {
-            lv_label_set_text(cells_[1], "--");
+            set_text(cells_[1], "--");
         }
-        lv_label_set_text(cells_[2], tm.power.empty() ? "--" : tm.power.c_str());
+        set_text(cells_[2], tm.power.empty() ? "--" : tm.power.c_str());
         if (tm.has_loop) {
-            lv_label_set_text_fmt(cells_[3], "%.1f ms", tm.loop_ms);
-            lv_obj_set_style_text_color(cells_[3], tm.loop_ms > 25 ? pal.warning : pal.good, 0);
+            std::snprintf(buf, sizeof(buf), "%.1f ms", tm.loop_ms);
+            set_text(cells_[3], buf);
+            set_text_color(cells_[3], tm.loop_ms > 25 ? pal.warning : pal.good);
         } else {
-            lv_label_set_text(cells_[3], "--");
+            set_text(cells_[3], "--");
         }
-        lv_obj_invalidate(canvas_);
+
+        // The attitude dial and roll scale, when pitch or roll moves a tenth
+        // of a degree (the horizon shifts about a pixel per degree).
+        const int pitch = tm.has_attitude ? int(std::lround(tm.pitch * 10)) : 0;
+        const int roll = tm.has_attitude ? int(std::lround(tm.roll * 10)) : 0;
+        if (pitch != drawn_pitch_ || roll != drawn_roll_) {
+            drawn_pitch_ = pitch;
+            drawn_roll_ = roll;
+            // The dial (r 92 + rim), the roll scale and its pointer (r 118 + 6).
+            invalidate_rect(canvas_, {kDialC.x - 126, kDialC.y - 126, kDialC.x + 126, kDialC.y + 100});
+        }
     }
 
 private:
@@ -789,7 +878,7 @@ private:
     void draw(const Painter& p) {
         const Palette& pal = palette();
         const comms::Telemetry& tm = t();
-        const lv_point_t c = {kC, 200};
+        const lv_point_t c = kDialC;
         constexpr int32_t R = 92;
         const float pitch = tm.has_attitude ? tm.pitch : 0;
         const float roll = tm.has_attitude ? tm.roll : 0;
@@ -805,10 +894,12 @@ private:
 
     }
 
+    static constexpr lv_point_t kDialC = {kC, 200};
     lv_obj_t* canvas_ = nullptr;
     lv_obj_t* pitch_ = nullptr;
     lv_obj_t* roll_ = nullptr;
     lv_obj_t* cells_[4] = {};
+    int drawn_pitch_ = INT32_MIN, drawn_roll_ = INT32_MIN;
 };
 
 }  // namespace
