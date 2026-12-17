@@ -27,8 +27,6 @@ CardPreview gauge();
 // ---- status lines ----
 // Online and the robot's battery, or how long since it was heard.
 CardStatusFn link_status(comms::Robot& robot);
-// "6 missions • Wander": how many, and the one the chain opens on.
-CardStatusFn missions_status(ChainPtr missions);
 // The hottest servo, if reported; else "not ported yet".
 CardStatusFn hottest_status(comms::Robot& robot);
 CardStatusFn todo_status();

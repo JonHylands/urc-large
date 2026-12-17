@@ -73,6 +73,11 @@ public:
     // Discard every built screen and rebuild the visible one (theme change).
     void rebuild_all();
 
+    // While modal (an overlay is open), edge swipes do nothing: presses all
+    // go to the window.
+    void set_modal(bool modal) { modal_ = modal; }
+    bool modal() const { return modal_; }
+
     // ---- Screensaver ----
     void set_screensaver_enabled(bool enabled);  // run screens turn it off
     bool screensaver_enabled() const { return saver_enabled_; }
@@ -114,7 +119,8 @@ private:
     Edge pending_action_ = Edge::None;
     lv_indev_t* pending_indev_ = nullptr;
     bool swallow_until_release_ = false;
-    bool owned_ = false;  // this press started in an edge zone of a window that owns those
+    bool owned_ = false;
+    bool modal_ = false;  // this press started in an edge zone of a window that owns those
 
     // Hold-to-pop
     bool holding_ = false;

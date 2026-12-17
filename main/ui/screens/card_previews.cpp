@@ -203,15 +203,6 @@ CardStatusFn link_status(comms::Robot& robot) {
     };
 }
 
-CardStatusFn missions_status(ChainPtr missions) {
-    return [missions](lv_color_t accent) -> CardStatus {
-        char buf[64];
-        std::snprintf(buf, sizeof(buf), "%u missions%s%s", unsigned(missions->size()), kBullet,
-                      missions->current().name().c_str());
-        return {buf, tint(accent)};
-    };
-}
-
 CardStatusFn hottest_status(comms::Robot& robot) {
     return [&robot](lv_color_t) -> CardStatus {
         const comms::Telemetry& t = robot.telemetry();

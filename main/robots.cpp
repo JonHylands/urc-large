@@ -8,8 +8,7 @@
 #include "ui/images.h"
 #include "ui/images/roz_topdown.h"
 #include "ui/screens/card_previews.h"
-#include "ui/screens/mission_windows.h"
-#include "ui/screens/roz_run.h"
+#include "ui/screens/mission_menu.h"
 #include "ui/screens/roz_sensors.h"
 #include "ui/screens/robot_windows.h"
 
@@ -28,14 +27,11 @@ namespace cards = ui::cards;
 
 comms::Mac mac(const uint8_t (&m)[6]) { return {m[0], m[1], m[2], m[3], m[4], m[5]}; }
 
-// MISSIONS opens a chain of the robot's missions (swipe between them), each
-// with RUN. The chain is kept, so it reopens on the last one used.
-ui::MenuItem missions_item(board::Board& b, comms::Robot& robot, lv_color_t accent,
-                           const std::vector<std::string>& missions, ui::MissionWindow::RunAction run = nullptr) {
-    std::vector<ui::WindowPtr> windows;
-    for (const auto& m : missions) windows.push_back(std::make_shared<ui::MissionWindow>(b, robot, m, accent, run));
-    auto chain = std::make_shared<ui::WindowChain>(robot.name() + " missions", std::move(windows));
-    return {"MISSIONS", [chain] { ui::Navigator::get().push(chain); }, cards::route(), cards::missions_status(chain)};
+// The robot's missions come from the robot (ui/screens/mission_menu.h).
+// Each menu keeps one MissionMenu for the life of the program.
+std::shared_ptr<ui::MissionMenu> missions(board::Board& b, comms::Robot& robot, lv_color_t accent,
+                                          const char* default_screen) {
+    return std::make_shared<ui::MissionMenu>(b, robot, accent, default_screen);
 }
 
 // Not ported yet: the card shows its preview and says so.
@@ -57,31 +53,34 @@ ui::ChainPtr build_chain(board::Board& b) {
     const lv_color_t green = lv_color_make(76, 175, 80);
 
     using ui::RobotWindow;
+    // Run screens, for missions that name none (ui/screens/run_screens.h).
+    auto crawler_missions = missions(b, crawler, orange, "telemetry");
+    auto pendu_missions = missions(b, pendu, purple, "telemetry");
+    auto roz_missions = missions(b, roz, blue, "roz-nav");
     return std::make_shared<ui::WindowChain>(
         "robots",
         std::vector<ui::WindowPtr>{
             std::make_shared<RobotWindow>(
                 "CRAWLER", &ui::images::crawler(), orange,
-                std::vector<ui::MenuItem>{missions_item(b, crawler, orange, {"Magellan", "Waypoint", "Wander"}),
+                std::vector<ui::MenuItem>{crawler_missions->item(),
                                           todo("SENSORS", cards::radar(crawler), cards::link_status(crawler)),
-                                          todo("MOTORS", cards::gauge())}),
+                                          todo("MOTORS", cards::gauge())},
+                [crawler_missions] { crawler_missions->opened(); }),
             std::make_shared<RobotWindow>(
                 "PENDU", &ui::images::pendu(), purple,
-                std::vector<ui::MenuItem>{
-                    missions_item(b, pendu, purple, {"Balance", "Quick Trip", "Line Follow", "Wander"}),
-                    todo("SENSORS", cards::radar(pendu), cards::link_status(pendu)), todo("PID", cards::response())}),
+                std::vector<ui::MenuItem>{pendu_missions->item(),
+                                          todo("SENSORS", cards::radar(pendu), cards::link_status(pendu)),
+                                          todo("PID", cards::response())},
+                [pendu_missions] { pendu_missions->opened(); }),
             std::make_shared<RobotWindow>(
                 "ROZ", &ui::images::roz(), blue,
-                // Roz's missions: python/roz/navigators.py MISSIONS.
                 std::vector<ui::MenuItem>{
-                    missions_item(b, roz, blue, {"Wander", "Quick Trip", "Simple", "Straight", "Sidestep", "Lidar Scan"},
-                                  [](board::Board& bd, comms::Robot& r, const std::string& m) {
-                                      ui::Navigator::get().push(ui::make_roz_run(bd, r, m));
-                                  }),
+                    roz_missions->item(),
                     ui::MenuItem{"SENSORS", [&b, &roz] { ui::Navigator::get().push(ui::make_roz_sensors(b, roz)); },
                                  cards::radar(roz, &roz_topdown, roz_topdown_geom::kAnchorX, roz_topdown_geom::kAnchorY),
                                  cards::link_status(roz)},
-                    todo("SERVOS", cards::servo_ring(roz, 16), cards::hottest_status(roz))}),
+                    todo("SERVOS", cards::servo_ring(roz, 16), cards::hottest_status(roz))},
+                [roz_missions] { roz_missions->opened(); }),
             std::make_shared<RobotWindow>("TTROBOT", &ui::images::ttrobot(), green, std::vector<ui::MenuItem>{}),
         });
 }

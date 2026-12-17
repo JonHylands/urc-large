@@ -157,10 +157,34 @@ bool Robot::send_type(const char* type, cJSON* extra) {
     return ok;
 }
 
+void Robot::request_categories() {
+    if (send_type("MISSION-CATEGORIES")) missions_.asked(esp_timer_get_time());
+}
+
+void Robot::request_missions(const std::string& category) {
+    cJSON* extra = cJSON_CreateObject();
+    cJSON_AddStringToObject(extra, "cat", category.c_str());
+    if (send_type("MISSION-LIST", extra)) missions_.asked(category, esp_timer_get_time());
+}
+
 void Robot::apply(const cJSON* p, int rssi) {
     last_rx_us_ = esp_timer_get_time();
     rssi_ = rssi;
     ++packets_;
+    if (const cJSON* type = cJSON_GetObjectItemCaseSensitive(p, "type"); cJSON_IsString(type)) {
+        if (missions_.apply(p, type->valuestring)) return;
+        if (std::strcmp(type->valuestring, "calib") == 0) {
+            calib_.active = true;
+            ++calib_.seq;
+            get_int(p, "p", calib_.progress);
+            get_int(p, "q", calib_.quality);
+            get_string(p, "msg", calib_.msg);
+            int b;
+            if (get_int(p, "ready", b)) calib_.ready = b != 0;
+            if (get_int(p, "saved", b)) calib_.saved = b != 0;
+            return;
+        }
+    }
     t_.has_volts |= get_number(p, "rv", t_.volts);
     t_.has_heading |= get_number(p, "heading", t_.heading);
     t_.has_pos |= get_point(p, "pos", t_.x, t_.y);
@@ -335,6 +359,7 @@ void Link::poll() {
         cJSON_Delete(packet);
     }
     for (auto& each : robots_) {
+        each->missions_.expire(now);
         const uint32_t drops = each->joiner_.drops();
         each->joiner_.expire(now);
         if (each->joiner_.drops() != drops) ESP_LOGW(TAG, "<- %s: long packet timed out", each->name().c_str());

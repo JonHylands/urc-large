@@ -53,7 +53,7 @@ float bearing_deg(float x, float y, float tx, float ty) {
 // RunSession
 // ---------------------------------------------------------------------------
 
-RunSession::RunSession(board::Board& b, comms::Robot& robot, std::string mission)
+RunSession::RunSession(board::Board& b, comms::Robot& robot, std::string mission, std::string category)
     : board_(b), robot_(robot), mission_(std::move(mission)) {
     robot_.clear_telemetry();
     trail_.push_back({0, 0});  // missions start at Roz's origin
@@ -62,6 +62,7 @@ RunSession::RunSession(board::Board& b, comms::Robot& robot, std::string mission
     });
     cJSON* extra = cJSON_CreateObject();
     cJSON_AddStringToObject(extra, "mission_name", mission_.c_str());
+    if (!category.empty()) cJSON_AddStringToObject(extra, "cat", category.c_str());
     robot_.send_type("MISSION-STARTED", extra);
     Navigator::get().set_screensaver_enabled(false);
     ESP_LOGI(TAG, "mission '%s' started (paused)", mission_.c_str());
@@ -904,8 +905,8 @@ private:
 
 }  // namespace
 
-ChainPtr make_roz_run(board::Board& b, comms::Robot& robot, const std::string& mission) {
-    auto session = std::make_shared<RunSession>(b, robot, mission);
+ChainPtr make_roz_run(board::Board& b, comms::Robot& robot, const std::string& mission, const std::string& category) {
+    auto session = std::make_shared<RunSession>(b, robot, mission, category);
     return std::make_shared<WindowChain>(
         mission + " run", std::vector<WindowPtr>{std::make_shared<RadarPage>(mission, session),
                                                  std::make_shared<MapPage>(mission + " map", session),

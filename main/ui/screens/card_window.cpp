@@ -1,11 +1,13 @@
 #include "ui/screens/card_window.h"
 
 #include <cstdio>
+#include <cstdlib>
 #include <memory>
 #include <utility>
 
 #include "esp_log.h"
 #include "ui/backdrop.h"
+#include "ui/info_overlay.h"
 #include "ui/sprites.h"
 #include "ui/theme.h"
 
@@ -75,7 +77,11 @@ void CardWindow::build(lv_obj_t* scr) {
     lv_obj_t* label = make_label(scr, &lv_font_montserrat_40, kText);
     lv_obj_set_style_text_letter_space(label, 3, 0);
     lv_label_set_text(label, item_.label.c_str());
+    lv_obj_update_layout(label);
+    if (lv_obj_get_width(label) > 340) lv_obj_set_style_text_font(label, &lv_font_montserrat_28, 0);
     place(label, {240, kLabelY});
+    // With a description, the label can be tapped for it: a dim "i" says so.
+    if (!item_.info.empty()) make_info_glyph(scr, {240 + lv_obj_get_width(label) / 2 + 20, kLabelY + 2}, kDim);
 
     status_ = make_label(scr, &lv_font_montserrat_20, tint(accent_));
     lv_obj_set_width(status_, 360);
@@ -93,6 +99,16 @@ void CardWindow::build(lv_obj_t* scr) {
         scr,
         [](lv_event_t* e) {
             auto* self = static_cast<CardWindow*>(lv_event_get_user_data(e));
+            lv_point_t pt = {0, 0};
+            if (lv_indev_t* in = lv_indev_active()) lv_indev_get_point(in, &pt);
+            if (!self->item_.info.empty() && std::abs(pt.y - kLabelY) <= 32 && std::abs(pt.x - 240) <= 170) {
+                self->info_ = show_info(self->screen_, self->item_.label, self->item_.info, self->accent_);
+                lv_obj_add_event_cb(
+                    self->info_,
+                    [](lv_event_t* e2) { static_cast<CardWindow*>(lv_event_get_user_data(e2))->info_ = nullptr; },
+                    LV_EVENT_DELETE, self);
+                return;
+            }
             if (self->item_.action) {
                 self->item_.action();
             } else {
@@ -138,7 +154,10 @@ void CardWindow::on_activate() {
     }
 }
 
-void CardWindow::on_deactivate() { stop_timer(); }
+void CardWindow::on_deactivate() {
+    stop_timer();
+    if (info_) lv_obj_delete(info_);  // (it resets the modal flag and info_)
+}
 
 void CardWindow::on_screensaver(bool active) {
     if (active) {

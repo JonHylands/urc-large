@@ -28,7 +28,8 @@ Handoff notes for the next session. Delete or update as things get done.
   `card_previews.*`), replacing ChooseWindow. Jon picked this from the mockups on the design canvas
   https://claude.ai/artifact/XfXRk9tUzgN9QJRUxYfTGZ (options A chain, B dial, C list). The menu entry
   is now MISSIONS (plural: it chooses).
-- Mission cards have a round RUN button and a link status line.
+- Mission cards have a round RUN button and a link status line. Missions come from the robot
+  (see "Missions from the robot" below).
 - `main/ui/backdrop.*`: a dithered vertical gradient, one per accent colour, on every "choose this"
   window (menu cards, mission cards, admin, themes). It follows the theme's background and is
   re-rendered on a theme change (`Navigator::rebuild_all` calls `backdrop::clear`). Its strength is
@@ -91,6 +92,34 @@ few ms. What mattered, measured on the board:
   a full screen). Faster PSRAM (120 MHz, experimental on the S3) is the remaining lever; not tried.
 - Still heavy, if it matters: the IMU page while yaw turns (~74 ms; ticks, marks and attitude
   disc), Servos while the pose changes (~46 ms), and the radar while turning (~53 ms).
+
+## Missions from the robot (2026-12-16)
+
+The robot owns what it can do, and the URC owns how it's shown. The protocol is in
+`components/comms/include/comms/missions.h`:
+- **Stage 1.** Opening a robot's menu sends `MISSION-CATEGORIES`. The robot answers with its
+  categories: name, accent, count and description. The MISSIONS card shows "loading",
+  "N categories", "offline • sample only" (no answer in 2 s), or "robot didn't send missions"
+  (heard from, but no answer). While the card shows, the URC asks again every 10 s.
+- **Stage 2.** Opening a category sends `MISSION-LIST`. The answer holds every mission: name,
+  `screen`, description and calibration `steps`. Lists are asked for again on each visit to
+  the robot's menu. The chains are kept while their contents are unchanged, so they reopen
+  where you left them.
+- **Run screens** (`main/ui/screens/run_screens.h`): `telemetry`, `roz-nav`, `calibrate`
+  and `sample`. A robot may name a screen this URC doesn't have; it gets the generic one, with
+  a hint. Each robot has a default screen for missions that name none (Roz: `roz-nav`).
+- **Calibration** (`calibrate_run.h`): steps, then START, then a progress ring, quality and
+  message, with SAVE once the robot says it's `ready`. Leaving the screen sends `MISSION-ENDED`.
+- **Descriptions:** a dim "i" marks a tappable title. The overlay blocks edge swipes until
+  it's closed (`Navigator::set_modal`).
+- `MISSION-STARTED` now also carries `cat`.
+- **Tested:** all of this end to end with `tools/robot_sim.py roz` through the GEEK. The
+  simulator has Normal and Calibration categories, a fake 12 s IMU calibration, and a
+  mission with an unknown screen.
+- **Still to do:**
+  - Pendu and the Crawler: their code doesn't answer yet, so they show Sample only.
+  - Roz: done in `../Roz/python/roz` (urc.py and navigators.py), but needs testing on the
+    robot, with its bridge updated first.
 
 ## Long packets (2026-12-16)
 

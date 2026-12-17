@@ -27,7 +27,7 @@ namespace ui {
 
 class RunSession {
 public:
-    RunSession(board::Board& b, comms::Robot& robot, std::string mission);
+    RunSession(board::Board& b, comms::Robot& robot, std::string mission, std::string category = "");
     ~RunSession();
     RunSession(const RunSession&) = delete;
     RunSession& operator=(const RunSession&) = delete;
@@ -77,6 +77,7 @@ private:
 };
 
 // RUN on one of Roz's missions: build the run chain (sending MISSION-STARTED).
-ChainPtr make_roz_run(board::Board& b, comms::Robot& robot, const std::string& mission);
+ChainPtr make_roz_run(board::Board& b, comms::Robot& robot, const std::string& mission,
+                      const std::string& category = "");
 
 }  // namespace ui

@@ -51,6 +51,7 @@ struct MenuItem {
     std::function<void()> action;  // null: not ported yet (logged when tapped)
     CardPreview preview;           // null: an empty dial
     CardStatusFn status;           // null: no status line
+    std::string info;              // non-empty: tapping the label shows it (ui/info_overlay.h)
 };
 
 class CardWindow : public Window {
@@ -78,6 +79,7 @@ private:
     lv_obj_t* screen_ = nullptr;
     lv_obj_t* canvas_ = nullptr;
     lv_obj_t* status_ = nullptr;
+    lv_obj_t* info_ = nullptr;  // the open description overlay, if any
     lv_timer_t* timer_ = nullptr;
     uint32_t preview_version_ = 0;
 };

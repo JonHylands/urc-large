@@ -318,7 +318,7 @@ bool Navigator::filter_input(lv_indev_t* indev, bool pressed, lv_point_t p) {
     if (!tracking_) {
         tracking_ = true;
         start_ = p;
-        edge_ = edge_at(p);
+        edge_ = modal_ ? Edge::None : edge_at(p);
         Window* w = current();
         owned_ = edge_ != Edge::None && w && w->owns_edge_presses();
         return !owned_;

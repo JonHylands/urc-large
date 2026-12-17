@@ -19,7 +19,10 @@ namespace ui {
 class RobotWindow : public Window {
 public:
     // photo may be null: falls back to a tinted disc in the accent colour.
-    RobotWindow(std::string name, const images::Jpeg* photo, lv_color_t accent, std::vector<MenuItem> menu);
+    // `on_open` runs each time the menu is opened (e.g. to ask the robot for
+    // its missions).
+    RobotWindow(std::string name, const images::Jpeg* photo, lv_color_t accent, std::vector<MenuItem> menu,
+                std::function<void()> on_open = nullptr);
 
 protected:
     void build(lv_obj_t* screen) override;
@@ -29,6 +32,7 @@ private:
     const images::Jpeg* photo_;
     lv_color_t accent_;
     ChainPtr menu_;
+    std::function<void()> on_open_;
 };
 
 }  // namespace ui

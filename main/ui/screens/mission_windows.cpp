@@ -1,5 +1,6 @@
 #include "ui/screens/mission_windows.h"
 
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <memory>
@@ -10,6 +11,8 @@
 #include "ui/nav/navigator.h"
 #include "ui/backdrop.h"
 #include "ui/draw.h"
+#include "ui/info_overlay.h"
+#include "ui/screens/run_screens.h"
 #include "ui/screens/card_previews.h"
 #include "ui/theme.h"
 
@@ -31,9 +34,15 @@ constexpr int32_t kRunRing = 108;
 // MissionWindow
 // ---------------------------------------------------------------------------
 
-MissionWindow::MissionWindow(board::Board& b, comms::Robot& robot, std::string mission, lv_color_t accent,
-                             RunAction run)
-    : Window(std::move(mission)), board_(b), robot_(robot), accent_(accent), run_(std::move(run)) {}
+MissionWindow::MissionWindow(board::Board& b, comms::Robot& robot, comms::Mission mission, std::string category,
+                             lv_color_t accent, std::string default_screen)
+    : Window(mission.name),
+      board_(b),
+      robot_(robot),
+      mission_(std::move(mission)),
+      category_(std::move(category)),
+      accent_(accent),
+      default_screen_(std::move(default_screen)) {}
 
 MissionWindow::~MissionWindow() { stop_timer(); }
 
@@ -51,15 +60,57 @@ void MissionWindow::build(lv_obj_t* scr) {
         },
         nullptr);
 
+    screen_ = scr;
     lv_obj_t* caption = make_label(scr, &lv_font_montserrat_14, kDim);
     lv_obj_set_style_text_letter_space(caption, 4, 0);
-    lv_label_set_text_fmt(caption, "%s MISSION", robot_.name().c_str());
+    std::string cap = robot_.name() + " " + category_;
+    for (char& ch : cap) ch = char(std::toupper(static_cast<unsigned char>(ch)));
+    lv_label_set_text(caption, cap.c_str());
     place(caption, {240, 48});
 
-    lv_obj_t* title = make_label(scr, &lv_font_montserrat_48, pal.title);
-    lv_obj_set_style_text_letter_space(title, 2, 0);
-    lv_label_set_text(title, name().c_str());
-    place(title, {240, 100});
+    title_ = make_label(scr, &lv_font_montserrat_48, pal.title);
+    lv_obj_set_style_text_letter_space(title_, 2, 0);
+    lv_obj_set_width(title_, LV_SIZE_CONTENT);
+    lv_label_set_text(title_, name().c_str());
+    lv_obj_update_layout(title_);
+    if (lv_obj_get_width(title_) > 330) {  // a long name: a smaller font, then dots
+        lv_obj_set_style_text_font(title_, &lv_font_montserrat_40, 0);
+        lv_obj_update_layout(title_);
+        if (lv_obj_get_width(title_) > 330) {
+            lv_obj_set_width(title_, 330);
+            lv_label_set_long_mode(title_, LV_LABEL_LONG_MODE_DOTS);
+        }
+    }
+    place(title_, {240, 100});
+
+    // With a description, the title is a button: a dim "i" after it says so.
+    if (!mission_.desc.empty()) {
+        const int32_t right = 240 + lv_obj_get_width(title_) / 2;  // (placed centred on x 240)
+        make_info_glyph(scr, {right + 22, 104}, kDim);
+        lv_obj_t* band = lv_obj_create(scr);
+        lv_obj_remove_style_all(band);
+        lv_obj_set_size(band, 340, 72);  // clear of the side swipe zones (x < 70, x >= 410)
+        lv_obj_set_pos(band, 70, 66);
+        lv_obj_set_clickable(band, true);
+        auto lit = [](lv_event_t* e) {
+            auto* self = static_cast<MissionWindow*>(lv_event_get_user_data(e));
+            const bool down = lv_event_get_code(e) == LV_EVENT_PRESSED;
+            set_text_color(self->title_, down ? mix(palette().title, lv_color_white(), 0.45f) : palette().title);
+        };
+        lv_obj_add_event_cb(band, lit, LV_EVENT_PRESSED, this);
+        lv_obj_add_event_cb(band, lit, LV_EVENT_RELEASED, this);
+        lv_obj_add_event_cb(band, lit, LV_EVENT_PRESS_LOST, this);
+        lv_obj_add_event_cb(
+            band,
+            [](lv_event_t* e) {
+                auto* self = static_cast<MissionWindow*>(lv_event_get_user_data(e));
+                self->info_ = show_info(self->screen_, self->name(), self->mission_.desc, self->accent_);
+                lv_obj_add_event_cb(
+                    self->info_, [](lv_event_t* e2) { static_cast<MissionWindow*>(lv_event_get_user_data(e2))->info_ = nullptr; },
+                    LV_EVENT_DELETE, self);
+            },
+            LV_EVENT_CLICKED, this);
+    }
 
     lv_obj_t* run = lv_button_create(scr);
     lv_obj_remove_style_all(run);
@@ -85,11 +136,8 @@ void MissionWindow::build(lv_obj_t* scr) {
         run,
         [](lv_event_t* e) {
             auto* self = static_cast<MissionWindow*>(lv_event_get_user_data(e));
-            if (self->run_) {
-                self->run_(self->board_, self->robot_, self->name());
-            } else {
-                nav().push(std::make_shared<RunWindow>(self->board_, self->robot_, self->name(), self->accent_));
-            }
+            run_mission(self->board_, self->robot_, self->category_, self->mission_, self->accent_,
+                        self->default_screen_);
         },
         LV_EVENT_CLICKED, this);
 
@@ -115,7 +163,10 @@ void MissionWindow::on_activate() {
     }
 }
 
-void MissionWindow::on_deactivate() { stop_timer(); }
+void MissionWindow::on_deactivate() {
+    stop_timer();
+    if (info_) lv_obj_delete(info_);  // (it resets the modal flag and info_)
+}
 
 void MissionWindow::on_screensaver(bool active) {
     if (active) {
@@ -136,8 +187,8 @@ void MissionWindow::stop_timer() {
 // RunWindow
 // ---------------------------------------------------------------------------
 
-RunWindow::RunWindow(board::Board& b, comms::Robot& robot, std::string mission, lv_color_t accent)
-    : Window(std::move(mission)), board_(b), robot_(robot), accent_(accent) {}
+RunWindow::RunWindow(board::Board& b, comms::Robot& robot, std::string mission, lv_color_t accent, RunOptions options)
+    : Window(std::move(mission)), board_(b), robot_(robot), accent_(accent), options_(std::move(options)) {}
 
 RunWindow::~RunWindow() { stop_timer(); }
 
@@ -159,6 +210,16 @@ void RunWindow::build(lv_obj_t* scr) {
     clock_ = lv_label_create(scr);
     lv_obj_set_style_text_font(clock_, &lv_font_montserrat_28, 0);
     lv_obj_align(clock_, LV_ALIGN_TOP_MID, 0, 92);
+
+    std::string hint = options_.hint;
+    if (!options_.sends) hint = hint.empty() ? "demo: nothing is sent to the robot" : hint;
+    if (!hint.empty()) {
+        lv_obj_t* h = draw::make_label(scr, &lv_font_montserrat_14, pal.warning);
+        lv_obj_set_width(h, 320);
+        lv_label_set_long_mode(h, LV_LABEL_LONG_MODE_WRAP);
+        lv_label_set_text(h, hint.c_str());
+        lv_obj_align(h, LV_ALIGN_TOP_MID, 0, 132);
+    }
 
     details_ = lv_label_create(scr);
     lv_obj_set_style_text_font(details_, &lv_font_montserrat_28, 0);
@@ -182,9 +243,12 @@ void RunWindow::on_activate() {
     refresh_count_ = 0;
     urc_volts_ = board_.battery.volts();
 
-    cJSON* extra = cJSON_CreateObject();
-    cJSON_AddStringToObject(extra, "mission_name", name().c_str());
-    robot_.send_type("MISSION-STARTED", extra);
+    if (options_.sends) {
+        cJSON* extra = cJSON_CreateObject();
+        cJSON_AddStringToObject(extra, "mission_name", name().c_str());
+        if (!options_.category.empty()) cJSON_AddStringToObject(extra, "cat", options_.category.c_str());
+        robot_.send_type("MISSION-STARTED", extra);
+    }
 
     nav().set_screensaver_enabled(false);
     refresh();
@@ -195,7 +259,7 @@ void RunWindow::on_activate() {
 }
 
 void RunWindow::on_deactivate() {
-    robot_.send_type("MISSION-ENDED");
+    if (options_.sends) robot_.send_type("MISSION-ENDED");
     nav().set_screensaver_enabled(true);
     stop_timer();
 }
@@ -223,9 +287,11 @@ void RunWindow::toggle_pause() {
     }
     paused_ = !paused_;
 
-    cJSON* extra = cJSON_CreateObject();
-    cJSON_AddBoolToObject(extra, "paused", paused_);
-    robot_.send_type("MISSION-STATUS", extra);
+    if (options_.sends) {
+        cJSON* extra = cJSON_CreateObject();
+        cJSON_AddBoolToObject(extra, "paused", paused_);
+        robot_.send_type("MISSION-STATUS", extra);
+    }
     refresh();
 }
 

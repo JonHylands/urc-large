@@ -18,8 +18,8 @@ constexpr int32_t kBadge = 260;
 // ---------------------------------------------------------------------------
 
 RobotWindow::RobotWindow(std::string name, const images::Jpeg* photo, lv_color_t accent,
-                         std::vector<MenuItem> menu)
-    : Window(std::move(name)), photo_(photo), accent_(accent) {
+                         std::vector<MenuItem> menu, std::function<void()> on_open)
+    : Window(std::move(name)), photo_(photo), accent_(accent), on_open_(std::move(on_open)) {
     if (!menu.empty()) menu_ = make_card_chain(this->name() + " menu", this->name(), accent_, menu);
 }
 
@@ -59,6 +59,7 @@ void RobotWindow::build(lv_obj_t* scr) {
         target,
         [](lv_event_t* e) {
             auto* self = static_cast<RobotWindow*>(lv_event_get_user_data(e));
+            if (self->on_open_) self->on_open_();
             nav().push(self->menu_);
         },
         LV_EVENT_CLICKED, this);

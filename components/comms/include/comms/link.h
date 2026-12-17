@@ -14,6 +14,8 @@
 //                  rng [F,FL,FR,L,R] mm, att [pitch,roll] deg, ht [temp C, servo id],
 //                  ps power source, lt loop time ms
 //
+// Missions, as the robot describes them: comms/missions.h.
+//
 // Roz's SENSORS screen (between missions):
 //   URC -> robot   {"type": "SENSORS-START"}, {"type": "SENSORS-STOP"}
 //                  {"type": "TORQUE", "on": bool}       all servos
@@ -38,6 +40,7 @@
 
 #include "cJSON.h"
 #include "comms/fragment.h"
+#include "comms/missions.h"
 #include "esp_err.h"
 
 namespace comms {
@@ -85,6 +88,14 @@ public:
     int rssi() const { return rssi_; }
     uint32_t packets() const { return packets_; }
 
+    // What the robot says it can do (comms/missions.h), and its requests.
+    const MissionCatalog& missions() const { return missions_; }
+    void request_categories();
+    void request_missions(const std::string& category);
+    // The latest calibration status (calib packets).
+    const CalibStatus& calib() const { return calib_; }
+    void reset_calib() { calib_.reset(); }
+
     // Send a JSON object. Returns false if it couldn't be queued.
     bool send(const cJSON* packet);
     // Convenience: {"type": type} plus any fields already in `extra`.
@@ -101,6 +112,8 @@ private:
     int rssi_ = 0;
     uint32_t packets_ = 0;
     frag::Joiner joiner_;  // rejoins this robot's long packets (Link::poll)
+    MissionCatalog missions_;
+    CalibStatus calib_;
 };
 
 class Link {

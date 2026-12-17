@@ -16,7 +16,7 @@ Working so far:
   in a ticked dial (a route, range cones, servo temperatures) and a status line. Swipe between the cards and tap one to open it.
 - **Backdrop:** windows where you choose something (the menu cards, mission cards, admin and themes) sit on a gradient
   tinted with the robot's colour. It is dithered, because RGB565 would otherwise show bands (`main/ui/backdrop.h`).
-- **Missions:** a card for each mission, with a round RUN button, and a run screen that shows live telemetry over ESP-NOW and sends the old URC's mission commands.
+- **Missions:** the robot describes them. When its menu opens, the URC asks for its mission categories (Normal, Calibration, ...), each with an accent colour. Opening a category asks for its missions, each with a description (tap the title) and the run screen it uses. The run screens are a fixed set here (`main/ui/screens/run_screens.h`): the generic telemetry screen, Roz's radar/map/body, and a two-page calibration screen. A robot that doesn't answer gets a single Sample mission that sends nothing. Packets longer than ESP-NOW's 250 bytes are split and joined automatically.
 - **Roz:** its own run screens (radar, map, body; tap to pause, swipe up and hold to end) and a
   SENSORS screen: ranges, range history, IMU, flow, power and button, and servos (Roz drawn in its
   real pose, temperatures, torque on/off). The packets are listed in `components/comms/include/comms/link.h`.
@@ -66,7 +66,7 @@ Kconfig values in `sdkconfig.defaults`. After changing that file, delete `sdkcon
 ```
 components/board/   Board support: I2C, TCA9554, ST7701S + RGB panel, CST820, backlight, battery
 components/comms/   ESP-NOW link and per-robot telemetry (old URC JSON protocol)
-main/robots.*       The robot list: photos, MACs, menus, missions
+main/robots.*       The robot list: photos, MACs, menus (missions come from the robots)
 main/lvgl_port.*    LVGL glue: direct-mode double buffering, vsync-synced swaps, touch indev, task + lock
 main/ui/            Themes, images, nav framework (nav/), windows (screens/)
 data/               Files for the storage partition (theme-*.json)

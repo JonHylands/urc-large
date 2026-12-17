@@ -46,6 +46,58 @@ ROBOTS = {
 TARGETS = [("S", 0.0, 0.0), ("1", 8.0, 3.0), ("2", 12.0, -4.0), ("3", 4.0, -9.0), ("F", 0.0, 0.0)]
 SPEED = 0.6  # m/s when running
 
+# What each robot says it can do (the URC asks: MISSION-CATEGORIES, then
+# MISSION-LIST per category). Roz's normal missions match its navigators.py.
+def _m(name, desc, screen=None, steps=None):
+    m = {"name": name, "desc": desc}
+    if screen:
+        m["screen"] = screen
+    if steps:
+        m["steps"] = steps
+    return m
+
+
+CATALOG = {
+    "roz": [
+        {"name": "Normal", "accent": "2196F3",
+         "desc": "Roz's walking missions. Each starts paused: tap the run screen to go.",
+         "missions": [
+             _m("Wander", "Walks forward and turns away from anything in front, for as long as you let it."),
+             _m("Quick Trip", "Walks out to an end zone 3.5 m ahead, turns around and walks back to the start."),
+             _m("Simple", "The simplest navigator: walk, and stop for obstacles."),
+             _m("Straight", "Walks straight ahead, holding its heading, to test the gait and the IMU."),
+             _m("Sidestep", "Steps sideways around obstacles instead of turning."),
+             _m("Lidar Scan", "Stands still and turns on the spot, scanning its surroundings with the range sensors."),
+         ]},
+        {"name": "Calibration", "accent": "FFC107",
+         "desc": "Setting up Roz's sensors. Results are saved on the robot.",
+         "missions": [
+             _m("IMU", "Calibrates the head's BNO085: its gyro, accelerometer and magnetometer. "
+                       "Takes about a minute; the URC shows how it's going.", "calibrate",
+                ["Lay Roz on a flat, still surface.",
+                 "Press START and wait for the gyro to settle.",
+                 "Pick Roz up and turn it slowly through each axis.",
+                 "When the quality reads HIGH, press SAVE."]),
+             _m("Range sensors", "Not written yet: shows the generic screen, to try an unknown screen id.",
+                "range-cal"),
+         ]},
+    ],
+    "pendu": [
+        {"name": "Normal", "accent": "9C27B0", "desc": "Pendu's missions.",
+         "missions": [_m("Balance", "Stands up and balances in place."),
+                      _m("Quick Trip", "Drives out and back."),
+                      _m("Line Follow", "Follows a line on the floor."),
+                      _m("Wander", "Drives around, avoiding obstacles.")]},
+    ],
+    "crawler": [
+        {"name": "Normal", "accent": "FF9800", "desc": "The Crawler's missions.",
+         "missions": [_m("Magellan", "Drives a course of GPS cones, as at a RoboMagellan contest."),
+                      _m("Waypoint", "Drives to each waypoint in turn."),
+                      _m("Wander", "Drives around, avoiding obstacles.")]},
+    ],
+}
+CALIBRATE_S = 12.0  # how long the fake calibration takes
+
 
 class Robot:
     sends_when_paused = True
@@ -63,8 +115,64 @@ class Robot:
         self.pid = {"p": 1.25, "i": 0.05, "d": 0.4}
         self.state = "IDLE"
 
+    # -- missions, as the robot describes them; and the fake calibration --
+    calib_start = None    # time.monotonic() when a calibration started
+    calib_saved = False
+    next_calib = 0.0
+
+    def handle_missions(self, packet, send):
+        """MISSION-CATEGORIES / MISSION-LIST / CALIBRATE-SAVE, and starting a
+        calibration. Returns True if the packet was handled here."""
+        kind = packet.get("type")
+        cats = CATALOG.get(self.name, [])
+        if kind == "MISSION-CATEGORIES":
+            send({"type": "categories", "list": [
+                {"name": c["name"], "accent": c["accent"], "count": len(c["missions"]), "desc": c["desc"]}
+                for c in cats]})
+            return True
+        if kind == "MISSION-LIST":
+            for c in cats:
+                if c["name"] == packet.get("cat"):
+                    send({"type": "missions", "cat": c["name"], "list": c["missions"]})
+            return True
+        if kind == "MISSION-STARTED" and packet.get("cat") == "Calibration":
+            self.mission = packet.get("mission_name")
+            self.calib_start, self.calib_saved = time.monotonic(), False
+            print(f"   calibrating {self.mission!r}")
+            return True
+        if kind == "MISSION-ENDED" and self.calib_start is not None:
+            self.calib_start = None
+            print("   calibration ended")
+            return True
+        if kind == "CALIBRATE-SAVE":
+            if self.calib_start is not None and self.calib_progress() >= 90:
+                self.calib_saved = True
+                print("   calibration saved")
+            send(self.calib_packet())
+            return True
+        return False
+
+    def calib_progress(self):
+        return min(100, int(100 * (time.monotonic() - self.calib_start) / CALIBRATE_S))
+
+    def calib_packet(self):
+        p = self.calib_progress()
+        q = 0 if p < 25 else 1 if p < 50 else 2 if p < 85 else 3
+        steps = ["Hold still: the gyro is settling", "Turn slowly about the X axis",
+                 "Turn slowly about the Y axis", "Turn slowly about the Z axis", "Done: press SAVE"]
+        msg = "Saved on the robot" if self.calib_saved else steps[min(4, p * 5 // 100)]
+        return {"type": "calib", "p": p, "q": q, "msg": msg, "ready": q >= 3, "saved": self.calib_saved}
+
+    def mission_packets(self, now):
+        if self.calib_start is None or now < self.next_calib:
+            return []
+        self.next_calib = now + 0.3
+        return [self.calib_packet()]
+
     # -- commands from the URC --
     def handle(self, packet, send):
+        if self.handle_missions(packet, send):
+            return
         kind = packet.get("type")
         if kind == "MISSION-STARTED":
             # The URC opens its run screen paused; it sends MISSION-STATUS to go.
@@ -192,6 +300,8 @@ class Roz(Robot):
         self.ranges = [RANGE_MAX] * 5
 
     def handle(self, packet, send):
+        if self.handle_missions(packet, send):
+            return
         kind = packet.get("type")
         if kind == "MISSION-STARTED":
             self.mission = packet.get("mission_name", "Wander")
@@ -394,7 +504,7 @@ def main():
                 if robot.sends_when_paused or (robot.running and not robot.paused):
                     send(robot.telemetry())
                 next_tx = now + period
-            for packet in getattr(robot, "side_packets", lambda now: [])(now):
+            for packet in getattr(robot, "side_packets", lambda now: [])(now) + robot.mission_packets(now):
                 send(packet)
             time.sleep(0.005)
     except KeyboardInterrupt:
