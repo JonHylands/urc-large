@@ -409,6 +409,7 @@ public:
     using SensorPage::SensorPage;
 
 protected:
+    int32_t waiting_y() const override { return 108; }  // under the yaw readout, above the ball
     static constexpr lv_point_t kDisc = {kC, 230};
     static constexpr int32_t kR = 92;
 
@@ -735,6 +736,7 @@ public:
     using SensorPage::SensorPage;
 
 protected:
+    int32_t waiting_y() const override { return 336; }  // under the tail, above the legend (the head label is up top)
     static constexpr float kS = roz_pose_geom::kPxPerMm;
     static constexpr float kAreaTop = 64, kAreaBottom = 350;  // between the title and the legend
     // The drawn objects cover just Roz's area, so redrawing at 10 Hz stays cheap.

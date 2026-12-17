@@ -248,7 +248,13 @@ void Robot::apply(const cJSON* p, int rssi) {
     get_string(p, "t_name", t_.target_name);
     get_string(p, "nav", t_.nav);
     get_string(p, "state", t_.state);
-    t_.has_obstacle |= get_int(p, "obstacle", t_.obstacle);
+    if (const cJSON* o = cJSON_GetObjectItemCaseSensitive(p, "obstacle"); cJSON_IsString(o)) {
+        t_.obstacle = o->valuestring;
+        t_.has_obstacle = true;
+    } else if (int n; get_int(p, "obstacle", n)) {
+        t_.obstacle = std::to_string(n);
+        t_.has_obstacle = true;
+    }
     if (get_int(p, "gps_sc", t_.gps_sats)) t_.has_gps = true;
     if (get_int(p, "gps_sf", t_.gps_fix)) t_.has_gps = true;
     if (const cJSON* r = cJSON_GetObjectItemCaseSensitive(p, "rng"); cJSON_IsArray(r) && cJSON_GetArraySize(r) >= 5) {

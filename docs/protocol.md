@@ -125,7 +125,7 @@ While a mission runs (Roz: and isn't paused): the robot's state, for the run scr
 | `t_pos` | number[2] |  | The target's position [x, y]. |
 | `t_name` | string |  | The target's name; empty: no target. |
 | `nav` | string |  | The navigator's state, as text. |
-| `obstacle` | integer or string |  | The Crawler sends 0/1; Roz sends a string (today always "-----"). The URC reads only a number. |
+| `obstacle` | integer or string |  | The Crawler sends 0/1; Roz sends a string (today always "-----"). The URC shows either as text. |
 | `state` | string |  | The Crawler's state machine. |
 | `gps_sc` | integer 0.. |  | GPS satellites. |
 | `gps_sf` | `0` / `1` / `2` |  | GPS fix: 0 none, 1 GPS, 2 DGPS. |

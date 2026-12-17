@@ -27,7 +27,7 @@ export class Telemetry {
     this.target_name = '';
     this.nav = '';
     this.state = '';
-    this.has_obstacle = false; this.obstacle = 0;
+    this.has_obstacle = false; this.obstacle = '';   // as text: a count (the Crawler) or Roz's text
     this.has_gps = false; this.gps_sats = 0; this.gps_fix = 0;
     this.has_pid = false; this.pid_p = 0; this.pid_i = 0; this.pid_d = 0;
     this.has_ranges = false; this.ranges = [0, 0, 0, 0, 0];
@@ -45,7 +45,8 @@ export class Telemetry {
     if (typeof p.t_name === 'string') this.target_name = p.t_name;
     if (typeof p.nav === 'string') this.nav = p.nav;
     if (typeof p.state === 'string') this.state = p.state;
-    if (num(p.obstacle)) { this.has_obstacle = true; this.obstacle = Math.trunc(p.obstacle); }
+    if (typeof p.obstacle === 'string') { this.has_obstacle = true; this.obstacle = p.obstacle; }
+    else if (num(p.obstacle)) { this.has_obstacle = true; this.obstacle = String(Math.trunc(p.obstacle)); }
     if (num(p.gps_sc)) { this.has_gps = true; this.gps_sats = Math.trunc(p.gps_sc); }
     if (num(p.gps_sf)) { this.has_gps = true; this.gps_fix = Math.trunc(p.gps_sf); }
     if (Array.isArray(p.rng) && p.rng.length >= 5 && p.rng.slice(0, 5).every(num)) {

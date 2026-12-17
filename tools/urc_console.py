@@ -6,6 +6,7 @@
     python3 tools/urc_console.py swipe 470 240 300 240 200   # right edge -> next window
     python3 tools/urc_console.py hold 240 470 240 330 200 1300   # swipe up and hold
     python3 tools/urc_console.py log 10                    # print the board's log for 10 s
+    python3 tools/urc_console.py mem                       # free PSRAM / internal RAM / LVGL heap
     python3 tools/urc_console.py log 10 check              # and flag packets off the protocol
     python3 tools/urc_console.py rx ROZ '{"rv":11.6}'      # as if ROZ had sent it (long ones are split)
     python3 tools/urc_console.py rxskip 1 ROZ '{...}'      # the same, with fragment 1 lost
@@ -114,6 +115,8 @@ def run(port, words):
         json_words = words[3:] if op == 'rxskip' else words[2:]
         warn_off_protocol(' '.join(json_words), 'to_robot' if op == 'tx' else 'to_urc')
         command(port, ' '.join(words), timeout=2)
+    elif op == 'mem':
+        command(port, 'mem', timeout=2)
     elif op in ('tap', 'swipe', 'hold'):
         command(port, ' '.join(words), timeout=10)
     else:

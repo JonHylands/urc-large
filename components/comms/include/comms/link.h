@@ -38,7 +38,7 @@ struct Telemetry {
     std::string target_name;                              // t_name
     std::string nav;                                      // nav
     std::string state;                                    // state (Crawler FSM)
-    bool has_obstacle = false; int obstacle = 0;          // obstacle
+    bool has_obstacle = false; std::string obstacle;      // obstacle, as text: a count (the Crawler) or Roz's text
     bool has_gps = false;      int gps_sats = 0;          // gps_sc
                                int gps_fix = 0;           // gps_sf: 0 none, 1 GPS, 2 DGPS
     bool has_pid = false;      float pid_p = 0, pid_i = 0, pid_d = 0;

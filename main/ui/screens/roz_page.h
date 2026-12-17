@@ -94,8 +94,11 @@ protected:
         build_page(scr);
         waiting_ = make_label(scr, &lv_font_montserrat_14, palette().warning);
         lv_label_set_text(waiting_, "waiting for Roz...");
-        lv_obj_align(waiting_, LV_ALIGN_TOP_MID, 0, 62);
+        lv_obj_align(waiting_, LV_ALIGN_TOP_MID, 0, waiting_y());
     }
+
+    // Where "waiting for Roz..." goes: under the title, unless the page has something there.
+    virtual int32_t waiting_y() const { return 62; }
 
     // Whether "waiting for Roz..." shows while nothing comes (the POWER page: not once Roz is halting).
     virtual bool show_waiting() const { return true; }

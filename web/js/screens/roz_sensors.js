@@ -103,6 +103,8 @@ class HistoryPage extends SensorPage {
 // ---- 3. IMU: attitude disc, yaw on the ring, (disabled) calibrate ----
 
 class ImuPage extends SensorPage {
+  waitingY() { return 108; } // under the yaw readout, above the ball
+
   buildPage() {
     // Calibration needs the BNO085 (the new head): the button is there but off.
     this.cal = this.addButton(buttonRect(180, 44, 338), () => {}, () => false);
@@ -263,6 +265,8 @@ function drawRuns(ctx, runs, x, y, size) {
 }
 
 class ServosPage extends SensorPage {
+  waitingY() { return 336; } // under the tail, above the legend (the head label is up top)
+
   static S = poseGeom.pxPerMm;
   static AREA_TOP = 64;
   static AREA_BOTTOM = 350;

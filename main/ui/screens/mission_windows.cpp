@@ -334,7 +334,7 @@ void RunWindow::refresh() {
         text += line;
     }
     if (t.has_obstacle) {
-        std::snprintf(line, sizeof(line), "\nObstacles: %d", t.obstacle);
+        std::snprintf(line, sizeof(line), "\nObstacles: %.20s", t.obstacle.c_str());
         text += line;
     }
     if (t.has_gps) {

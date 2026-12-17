@@ -11,6 +11,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "comms/link.h"
+#include "lvgl.h"
 #include "lvgl_port.h"
 #include "mbedtls/base64.h"
 
@@ -50,22 +51,21 @@ void stroke(int x0, int y0, int x1, int y1, int ms, int hold_ms) {
 }
 
 // The current frame as base64 RGB565 (little-endian), between marker lines.
+// It goes in pieces, each copied from the frame under the lock, so it needs no
+// full-screen copy: with the SENSORS pages' baked backdrops (2.25 MB) there's
+// no 460 KB block free. If the screen changes while it's sent, the picture
+// can be mixed between the two frames.
 void snap() {
     const size_t bytes = kW * kH * 2;
-    auto* copy = static_cast<uint8_t*>(heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM));
-    if (!copy) {
-        say("ERR no memory\n");
-        return;
-    }
+    constexpr size_t kChunk = 57 * 64;  // multiple of 3: no padding mid-stream
+    static uint8_t piece[kChunk];
+    static unsigned char out[kChunk / 3 * 4 + 4];  // too big for the task's stack
     {
         gfx::Lock lock;
-        const uint16_t* frame = gfx::last_frame();
-        if (!frame) {
-            heap_caps_free(copy);
+        if (!gfx::last_frame()) {
             say("ERR no frame yet\n");
             return;
         }
-        std::memcpy(copy, frame, bytes);
     }
     // Log lines from other tasks would land in the middle of the data.
     const esp_log_level_t level = esp_log_level_get("*");
@@ -73,23 +73,39 @@ void snap() {
     char header[48];
     std::snprintf(header, sizeof(header), "\nSNAP %d %d rgb565\n", kW, kH);
     say(header);
-    constexpr size_t kChunk = 57 * 64;  // multiple of 3: no padding mid-stream
-    static unsigned char out[kChunk / 3 * 4 + 4];  // too big for the task's stack
     for (size_t off = 0; off < bytes; off += kChunk) {
         const size_t n = bytes - off < kChunk ? bytes - off : kChunk;
+        {
+            gfx::Lock lock;
+            std::memcpy(piece, reinterpret_cast<const uint8_t*>(gfx::last_frame()) + off, n);
+        }
         size_t olen = 0;
-        mbedtls_base64_encode(out, sizeof(out), &olen, copy + off, n);
+        mbedtls_base64_encode(out, sizeof(out), &olen, piece, n);
         write_all(out, olen);
     }
     say("\nSNAPEND\n");
     esp_log_level_set("*", level);
-    heap_caps_free(copy);
 }
 
 void handle(const std::string& line) {
     int a[6] = {};
     if (line == "snap") {
         snap();
+    } else if (line == "mem") {
+        // Free memory: PSRAM and internal RAM, total and the largest block.
+        char buf[160];
+        lv_mem_monitor_t lv{};
+        {
+            gfx::Lock lock;
+            lv_mem_monitor(&lv);
+        }
+        std::snprintf(buf, sizeof(buf), "MEM psram %u largest %u internal %u largest %u lvgl %u/%u frag %u%%\nOK\n",
+                      unsigned(heap_caps_get_free_size(MALLOC_CAP_SPIRAM)),
+                      unsigned(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM)),
+                      unsigned(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)),
+                      unsigned(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL)),
+                      unsigned(lv.free_size), unsigned(lv.total_size), unsigned(lv.frag_pct));
+        say(buf);
     } else if (line.rfind("rx ", 0) == 0) {
         // rx ROBOT {json}: as if ROBOT had sent it
         const size_t sp = line.find(' ', 3);
@@ -122,7 +138,7 @@ void handle(const std::string& line) {
         stroke(a[0], a[1], a[2], a[3], a[4], a[5]);
         say("OK\n");
     } else if (!line.empty()) {
-        say("ERR commands: snap | tap X Y | swipe X0 Y0 X1 Y1 MS | hold X0 Y0 X1 Y1 MS HOLD_MS | rx ROBOT JSON | rxskip N ROBOT JSON | tx ROBOT JSON\n");
+        say("ERR commands: snap | mem | tap X Y | swipe X0 Y0 X1 Y1 MS | hold X0 Y0 X1 Y1 MS HOLD_MS | rx ROBOT JSON | rxskip N ROBOT JSON | tx ROBOT JSON\n");
     }
 }
 

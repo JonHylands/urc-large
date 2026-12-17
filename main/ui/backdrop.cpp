@@ -140,14 +140,18 @@ void apply(lv_obj_t* screen, lv_color_t accent) {
     }
 }
 
-lv_obj_t* bake(lv_obj_t* screen, lv_color_t accent, const std::function<void(const draw::Painter&)>& paint) {
+namespace {
+
+// A full-screen image of the backdrop with `paint` baked in, as the screen's
+// first child. nullptr if out of memory.
+lv_obj_t* render_baked(lv_obj_t* screen, lv_color_t accent, const std::function<void(const draw::Painter&)>& paint) {
+    const int64_t t0 = esp_timer_get_time();
     const lv_image_dsc_t* strip = get(accent);
     const size_t bytes = size_t(kSize) * kSize * 2;
     auto* px = strip ? static_cast<uint16_t*>(heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM)) : nullptr;
     if (!px) {
         ESP_LOGE(TAG, "bake: out of memory (%u bytes)", unsigned(bytes));
-        apply(screen, accent);
-        return nullptr;
+        return nullptr;  // the screen keeps its plain backdrop
     }
     const auto* src = reinterpret_cast<const uint16_t*>(strip->data);
     for (int y = 0; y < kSize; ++y) {
@@ -162,10 +166,12 @@ lv_obj_t* bake(lv_obj_t* screen, lv_color_t accent, const std::function<void(con
     lv_canvas_set_buffer(canvas, px, kSize, kSize, LV_COLOR_FORMAT_RGB565);
     lv_obj_set_pos(canvas, 0, 0);
     lv_obj_set_clickable(canvas, false);
+    lv_obj_move_to_index(canvas, 0);  // behind everything the page put on the screen
     lv_layer_t layer;
     lv_canvas_init_layer(canvas, &layer);
     paint(draw::Painter{&layer, {0, 0}});
     lv_canvas_finish_layer(canvas, &layer);
+    ESP_LOGD(TAG, "baked in %d ms", int((esp_timer_get_time() - t0) / 1000));
 
     lv_obj_add_event_cb(
         canvas,
@@ -176,6 +182,40 @@ lv_obj_t* bake(lv_obj_t* screen, lv_color_t accent, const std::function<void(con
         },
         LV_EVENT_DELETE, px);
     return canvas;
+}
+
+// A screen's baked backdrop: rendered when it starts loading, freed once it
+// has finished unloading (after its slide out).
+struct Baked {
+    lv_color_t accent;
+    std::function<void(const draw::Painter&)> paint;
+    lv_obj_t* canvas = nullptr;
+};
+
+}  // namespace
+
+void bake(lv_obj_t* screen, lv_color_t accent, const std::function<void(const draw::Painter&)>& paint) {
+    apply(screen, accent);  // until it's shown, or if there's no memory for the image
+    auto* b = new Baked{accent, paint};
+    lv_obj_add_event_cb(
+        screen,
+        [](lv_event_t* e) {
+            auto* b = static_cast<Baked*>(lv_event_get_user_data(e));
+            if (!b->canvas) b->canvas = render_baked(lv_event_get_current_target_obj(e), b->accent, b->paint);
+        },
+        LV_EVENT_SCREEN_LOAD_START, b);
+    lv_obj_add_event_cb(
+        screen,
+        [](lv_event_t* e) {
+            auto* b = static_cast<Baked*>(lv_event_get_user_data(e));
+            if (!b->canvas) return;
+            lv_obj_delete(b->canvas);  // its DELETE event frees the pixels
+            b->canvas = nullptr;
+            apply(lv_event_get_current_target_obj(e), b->accent);
+        },
+        LV_EVENT_SCREEN_UNLOADED, b);
+    lv_obj_add_event_cb(
+        screen, [](lv_event_t* e) { delete static_cast<Baked*>(lv_event_get_user_data(e)); }, LV_EVENT_DELETE, b);
 }
 
 void clear() {

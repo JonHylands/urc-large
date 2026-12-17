@@ -117,7 +117,9 @@ The robot owns what it can do, and the URC owns how it's shown. The protocol is 
   simulator mirrors Roz's Normal and Tests, and adds a made-up Calibration category (a fake
   12 s IMU calibration, and a mission with an unknown screen).
 - **Still to do:**
-  - Pendu and the Crawler: their code doesn't answer yet, so they show Sample only.
+  - Pendu and the Crawler: their code doesn't answer yet, so they show Sample only. Not
+    planned (Jon, 2026-12-17): only Roz is worked on; the other robots are in pieces, on the
+    shelf or not done.
   - Roz: done in `../Roz/python/roz` (navigators.py `MISSION_CATEGORIES`; commit fdfb73c).
     Its categories are Normal (Wander, Quick Trip) and Tests (Simple, Straight, Sidestep,
     Lidar Scan). It needs testing on the robot, with its bridge updated first. Calibration
@@ -190,8 +192,13 @@ buffer) should be fine.
 
 - One GEEK `send failed ESP_ERR_ESPNOW_ARG` was still seen after the burst fix; it's rare and
   harmless, cause unknown.
-- "waiting for Roz..." sits under the title (y 62) and overlaps the IMU page's yaw readout and
-  the servos page's head label until data arrives.
+- "waiting for Roz..." goes where each page has room (`waiting_y()` / `waitingY()`): under the
+  title, but under the yaw readout on IMU and above the legend on Servos (fixed 2026-12-17).
+- Baked backgrounds (450 KB of PSRAM each) used to be kept for every SENSORS page, 2.25 MB
+  with SENSORS open. Now a screen's is rendered as it starts loading (22-25 ms on the URC) and
+  freed once it has slid out, so at most two exist, mid-swipe (fixed 2026-12-17). The dev
+  console's `snap` also streams the frame in pieces now instead of copying all 460 KB, and `mem`
+  (`urc_console.py mem`) prints free PSRAM and internal RAM.
 - Roz's SERVOS screen (redesigned 2026-12-17 from the canvas mockups, Jon's choice: no grid).
   It opens on Roz from above, posed from the coxas, head yaw and tail; each part has a soft outline
   in its hottest servo's colour, with a label in a fixed place round the drawing. Tap a part
@@ -210,8 +217,8 @@ buffer) should be fine.
   examples, that the docs are current, that every type the C++ and JS send or handle is in the
   schema, that the simulator's packets match, and that Roz's copy is identical. On the way it
   found that the simulator crashed on CALIBRATE-SAVE with no calibration running, and ignored
-  SHUTDOWN (both fixed). Open: `obstacle` is a string from Roz (always "-----") but a number
-  from the Crawler, and the URC only reads a number.
+  SHUTDOWN (both fixed). `obstacle` (a string from Roz, a number from the Crawler) is now kept
+  as text, and the generic run screen shows either.
 - **One URC controls Roz** (Jon, 2026-12-17). The first URC heard has control and keeps it
   between missions. Another asks (TAKE CONTROL) and the controller gets ALLOW / NO; a
   controller silent for 10 s loses it to the next URC heard. A handover during a mission ends

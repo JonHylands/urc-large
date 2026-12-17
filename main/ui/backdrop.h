@@ -26,10 +26,11 @@ void apply(lv_obj_t* screen, lv_color_t accent);
 // for a page whose background has parts that never change (the radar's
 // heading ring). It is opaque, so LVGL starts each redraw from it rather than
 // from the screen, and a redraw costs one copy instead of the gradient plus
-// every static shape on it. 450 KB of PSRAM, freed with the object. Painted
-// in screen coordinates. nullptr if out of memory (then the screen gets the
-// plain backdrop and `paint` is not called).
-lv_obj_t* bake(lv_obj_t* screen, lv_color_t accent, const std::function<void(const draw::Painter&)>& paint);
+// every static shape on it. It takes 450 KB of PSRAM, so it exists only while
+// the screen is shown: rendered (about 25 ms) when the screen starts loading,
+// freed once it has finished sliding out. Until then, or if there's no memory
+// for it, the screen has the plain backdrop. Painted in screen coordinates.
+void bake(lv_obj_t* screen, lv_color_t accent, const std::function<void(const draw::Painter&)>& paint);
 
 // Free every gradient, so the next get() renders it for the current theme.
 // Only once no screen uses them: Navigator::rebuild_all() calls it after
