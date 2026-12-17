@@ -34,6 +34,12 @@ To test without a robot, use an ESP32-S3-GEEK running `peer/geek_bridge.py` as i
 `tools/robot_sim.py` plays the robot: it sends telemetry and answers mission and PID commands.
 Its Roz also serves the SENSORS screen.
 
+## Web URC
+
+`web/` is the same UI in a browser, for a phone or tablet. It talks to the robot's
+computer directly over WiFi, with no ESP32 bridge in between. Roz's Pi serves it on port 8080. To test it
+without a robot, run `python3 tools/robot_sim.py roz --web`. See `web/README.md`.
+
 ## Dev console
 
 `main/devconsole.cpp` listens on the USB serial port. `tools/urc_console.py` uses it to take
@@ -72,7 +78,8 @@ main/ui/            Themes, images, nav framework (nav/), windows (screens/)
 data/               Files for the storage partition (theme-*.json)
 assets/, tools/     Robot photos and the script that crops them, the top-down Roz drawings
                     (make_roz_topdown.py), robot simulator, dev console client
-peer/               GEEK ESP-NOW bridge for the simulator
+peer/               GEEK ESP-NOW bridge for the simulator, robots' bridge (urc_peer)
+web/                The web URC (phone/tablet) and its server, urc_web.py
 docs/hardware.md    Pin map, timings and board gotchas
 docs/porting-plan.md  What the old URC does and how it maps to this codebase
 ```

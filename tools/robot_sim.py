@@ -7,6 +7,8 @@ protocol: it streams telemetry and answers the URC's commands.
 
     python3 tools/robot_sim.py pendu            # or roz, crawler
     python3 tools/robot_sim.py pendu --port /dev/ttyACM0 --rate 5
+    python3 tools/robot_sim.py roz --web           # no GEEK: serve the web URC instead
+                                                   # (http://this-machine:8080/ on a phone)
 
 roz is modelled on the real Roz (python/roz in the Roz repo): positions in
 mm, heading in degrees with 0 along +x and increasing toward +y, telemetry at
@@ -16,7 +18,7 @@ Roz's real keys it sends the ones URC-LARGE proposes: rng, att, ht, ps, lt.
 Between missions it serves the SENSORS screen (SENSORS-START/STOP, TORQUE),
 lying down with its legs, head and tail being moved by hand.
 
-Needs pyserial. Ctrl-C to stop.
+Needs pyserial (not with --web). Ctrl-C to stop.
 """
 import argparse
 import json
@@ -25,7 +27,6 @@ import random
 import sys
 import time
 
-import serial
 
 # Long packets are split into fragments and joined again (peer/frag.py, the
 # same format as the URC and the robots' bridge). The GEEK bridge passes
@@ -428,8 +429,14 @@ def main():
     ap.add_argument("--port", default="/dev/ttyACM0")
     ap.add_argument("--rate", type=float, help="telemetry packets per second (default: roz 10, others 5)")
     ap.add_argument("--quiet", action="store_true", help="don't print each telemetry packet")
+    ap.add_argument("--web", action="store_true",
+                    help="no GEEK: serve the web URC (web/) and talk to it over HTTP (web/urc_web.py)")
+    ap.add_argument("--web-port", type=int, default=8080, help="with --web: the port (default %(default)s)")
     args = ap.parse_args()
+    if args.web:
+        return main_web(args)
 
+    import serial
     port = serial.Serial(args.port, 115200, timeout=0.01)
     port.reset_input_buffer()
     port.write(b"I\n")
@@ -516,6 +523,53 @@ def main():
             time.sleep(0.005)
     except KeyboardInterrupt:
         print()
+        return 0
+
+
+def main_web(args):
+    """The same robot, linked to the web URC (web/) over HTTP instead of through the GEEK."""
+    import queue
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "web"))
+    from urc_web import URCWebServer
+
+    robot = Roz(args.robot) if args.robot == "roz" else Robot(args.robot)
+    rate = args.rate or (10.0 if args.robot == "roz" else 5.0)
+    inbox = queue.Queue()
+    web_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "web")
+    server = URCWebServer(args.robot.upper(), inbox.put, web_dir=web_dir, port=args.web_port,
+                          server_name="robot_sim").start()
+
+    def send(obj):
+        server.send(obj)
+        if not args.quiet or "pid_p" in obj:
+            line = json.dumps(obj, separators=(",", ":"))
+            print(f"-> {line[:200]}{'...' if len(line) > 200 else ''}")
+
+    print(f"Simulating {args.robot} for the web URC at {rate:g} Hz. Ctrl-C to stop.")
+    period = 1.0 / rate
+    last = next_tx = time.monotonic()
+    try:
+        while True:
+            while True:
+                try:
+                    packet = inbox.get_nowait()
+                except queue.Empty:
+                    break
+                print(f"<- {json.dumps(packet, separators=(',', ':'))}")
+                robot.handle(packet, send)
+            now = time.monotonic()
+            robot.step(now - last)
+            last = now
+            if now >= next_tx:
+                if robot.sends_when_paused or (robot.running and not robot.paused):
+                    send(robot.telemetry())
+                next_tx = now + period
+            for packet in getattr(robot, "side_packets", lambda now: [])(now) + robot.mission_packets(now):
+                send(packet)
+            time.sleep(0.005)
+    except KeyboardInterrupt:
+        print()
+        server.close()
         return 0
 
 
