@@ -11,6 +11,7 @@
 // for the previews and status lines.
 #pragma once
 
+#include <cstdint>
 #include <functional>
 #include <string>
 #include <vector>
@@ -27,8 +28,21 @@ struct CardStatus {
     lv_color_t color;
 };
 
-// Draws inside the dial, centred on `c` (radius about 110 px).
-using CardPreview = std::function<void(const draw::Painter& p, lv_point_t c, lv_color_t accent)>;
+// Draws inside the dial, centred on `c` (radius about 110 px). `version`, if
+// given, returns something that changes whenever the drawing might (a live
+// preview: the robot's packet count); the card redraws its dial only then. A
+// preview without one is drawn once.
+struct CardPreview {
+    using Draw = std::function<void(const draw::Painter& p, lv_point_t c, lv_color_t accent)>;
+    Draw draw;
+    std::function<uint32_t()> version;
+
+    CardPreview() = default;
+    template <typename F>
+    CardPreview(F f, std::function<uint32_t()> v = nullptr) : draw(std::move(f)), version(std::move(v)) {}
+    explicit operator bool() const { return bool(draw); }
+    void operator()(const draw::Painter& p, lv_point_t c, lv_color_t accent) const { draw(p, c, accent); }
+};
 using CardStatusFn = std::function<CardStatus(lv_color_t accent)>;
 
 // One entry in a robot's menu.
@@ -65,6 +79,7 @@ private:
     lv_obj_t* canvas_ = nullptr;
     lv_obj_t* status_ = nullptr;
     lv_timer_t* timer_ = nullptr;
+    uint32_t preview_version_ = 0;
 };
 
 // A chain of cards, one per item, all captioned `caption`.

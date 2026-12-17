@@ -3,7 +3,9 @@
 #include <cmath>
 #include <cstdio>
 #include <string>
+#include <vector>
 
+#include "ui/sprites.h"
 #include "ui/theme.h"
 
 namespace ui::cards {
@@ -77,7 +79,7 @@ CardPreview route() {
 // ---- radar ----
 
 CardPreview radar(comms::Robot& robot, const lv_image_dsc_t* body, int anchor_x, int anchor_y) {
-    return [&robot, body, anchor_x, anchor_y](const Painter& p, lv_point_t c, lv_color_t accent) {
+    return {[&robot, body, anchor_x, anchor_y](const Painter& p, lv_point_t c, lv_color_t accent) {
         constexpr float kAngles[5] = {0, -45, 45, -90, 90};  // F, FL, FR, L, R
         constexpr float kPlaceholder[5] = {0.82f, 0.48f, 1.0f, 0.36f, 0.7f};
         constexpr float kLen = 100, kHalf = 13.5f, kMaxMm = 1300;
@@ -95,11 +97,24 @@ CardPreview radar(comms::Robot& robot, const lv_image_dsc_t* body, int anchor_x,
             // Scale the body to about half size, its front at the cones' origin.
             constexpr int32_t kScale = 120;
             const int32_t w = int32_t(body->header.w), h = int32_t(body->header.h);
-            p.image(body, off(o, (w / 2 - anchor_x) * kScale / 256, (h / 2 - anchor_y) * kScale / 256), kScale);
+            const lv_point_t at = off(o, (w / 2 - anchor_x) * kScale / 256, (h / 2 - anchor_y) * kScale / 256);
+            // Scaled once into a sprite: LVGL's scaled-image path costs
+            // several ms on every frame of a swipe.
+            const int32_t sw = w * kScale / 256 + 2, sh = h * kScale / 256 + 2;
+            char key[40];
+            std::snprintf(key, sizeof(key), "body %p @%d", static_cast<const void*>(body), int(kScale));
+            const lv_image_dsc_t* small = sprites::cached(key, sw, sh, [&](const Painter& q) {
+                q.image(body, {sw / 2, sh / 2}, kScale);
+            });
+            if (small) {
+                p.image(small, at);
+            } else {
+                p.image(body, at, kScale);
+            }
         } else {
             p.disc(o, 6, accent);
         }
-    };
+    }, [&robot] { return robot.packets(); }};
 }
 
 // ---- servo ring ----
@@ -114,7 +129,7 @@ lv_color_t temp_color(float c) {
 }  // namespace
 
 CardPreview servo_ring(comms::Robot& robot, int count) {
-    return [&robot, count](const Painter& p, lv_point_t c, lv_color_t) {
+    return {[&robot, count](const Painter& p, lv_point_t c, lv_color_t) {
         const comms::Telemetry& t = robot.telemetry();
         const float step = 360.0f / count;
         for (int i = 0; i < count; ++i) {
@@ -127,7 +142,7 @@ CardPreview servo_ring(comms::Robot& robot, int count) {
         std::snprintf(buf, sizeof(buf), "%d", count);
         p.text(off(c, 0, -10), buf, &lv_font_montserrat_48, kText);
         p.text(off(c, 0, 30), "servos", &lv_font_montserrat_14, kDim);
-    };
+    }, [&robot] { return robot.packets(); }};
 }
 
 // ---- PID step response ----
@@ -138,14 +153,13 @@ CardPreview response() {
         p.line(off(c, kX0, kBase), off(c, kX1, kBase), kConeBgEdge, 2);
         p.line(off(c, kX0, kBase), off(c, kX0, kBase - 96), kConeBgEdge, 2);
         for (int32_t x = kX0; x < kX1; x += 12) p.line(off(c, x, kBase - kUnit), off(c, x + 5, kBase - kUnit), kTickMinor, 2);
-        lv_point_t prev = off(c, kX0, kBase);
+        std::vector<lv_point_t> pts = {off(c, kX0, kBase)};
         for (int i = 1; i <= 48; ++i) {
             const float s = 1.6f * i / 48;
             const float v = 1 - std::exp(-3 * s) * (std::cos(8 * s) + 0.375f * std::sin(8 * s));
-            const lv_point_t q = off(c, kX0 + (kX1 - kX0) * i / 48, kBase - int32_t(std::lround(v * kUnit)));
-            p.line(prev, q, accent, 3);
-            prev = q;
+            pts.push_back(off(c, kX0 + (kX1 - kX0) * i / 48, kBase - int32_t(std::lround(v * kUnit))));
         }
+        p.polyline(pts, accent, 3);
     };
 }
 

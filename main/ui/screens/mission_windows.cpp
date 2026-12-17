@@ -103,8 +103,8 @@ void MissionWindow::build(lv_obj_t* scr) {
 void MissionWindow::refresh() {
     if (!status_) return;
     const CardStatus s = cards::link_status(robot_)(accent_);
-    lv_label_set_text(status_, s.text.c_str());
-    lv_obj_set_style_text_color(status_, s.color, 0);
+    draw::set_text(status_, s.text.c_str());
+    draw::set_text_color(status_, s.color);
 }
 
 void MissionWindow::on_activate() {
@@ -233,11 +233,15 @@ void RunWindow::refresh() {
     const auto& pal = palette();
     const comms::Telemetry& t = robot_.telemetry();
 
-    lv_label_set_text(status_, paused_ ? "PAUSED" : "RUNNING");
-    lv_obj_set_style_text_color(status_, paused_ ? pal.alert : pal.good, 0);
+    using draw::set_text;
+    using draw::set_text_color;
+    set_text(status_, paused_ ? "PAUSED" : "RUNNING");
+    set_text_color(status_, paused_ ? pal.alert : pal.good);
 
     const int64_t s = elapsed_ms() / 1000;
-    lv_label_set_text_fmt(clock_, "%02d:%02d", int(s / 60), int(s % 60));
+    char buf[64];
+    std::snprintf(buf, sizeof(buf), "%02d:%02d", int(s / 60), int(s % 60));
+    set_text(clock_, buf);
 
     // Middle: whatever this robot reports.
     std::string text;
@@ -277,30 +281,33 @@ void RunWindow::refresh() {
         std::snprintf(line, sizeof(line), "\n%s", t.state.c_str());
         text += line;
     }
-    lv_label_set_text(details_, text.c_str());
+    set_text(details_, text.c_str());
 
     // Link health.
     const int64_t since = robot_.ms_since_heard();
     if (!robot_.configured()) {
-        lv_label_set_text(link_, "no MAC configured");
-        lv_obj_set_style_text_color(link_, pal.alert, 0);
+        set_text(link_, "no MAC configured");
+        set_text_color(link_, pal.alert);
     } else if (since < 0) {
-        lv_label_set_text(link_, "waiting for robot...");
-        lv_obj_set_style_text_color(link_, pal.warning, 0);
+        set_text(link_, "waiting for robot...");
+        set_text_color(link_, pal.warning);
     } else if (since > kLinkTimeoutMs) {
-        lv_label_set_text_fmt(link_, "NO LINK (%d s)", int(since / 1000));
-        lv_obj_set_style_text_color(link_, pal.alert, 0);
+        std::snprintf(buf, sizeof(buf), "NO LINK (%d s)", int(since / 1000));
+        set_text(link_, buf);
+        set_text_color(link_, pal.alert);
     } else {
-        lv_label_set_text_fmt(link_, "link ok  %d dBm", robot_.rssi());
-        lv_obj_set_style_text_color(link_, pal.good, 0);
+        std::snprintf(buf, sizeof(buf), "link ok  %d dBm", robot_.rssi());
+        set_text(link_, buf);
+        set_text_color(link_, pal.good);
     }
 
     if (++refresh_count_ % kUrcVoltsEvery == 0) urc_volts_ = board_.battery.volts();
     if (t.has_volts) {
-        lv_label_set_text_fmt(volts_, "Robot %.1fV   URC %.2fV", t.volts, urc_volts_);
+        std::snprintf(buf, sizeof(buf), "Robot %.1fV   URC %.2fV", t.volts, urc_volts_);
     } else {
-        lv_label_set_text_fmt(volts_, "URC %.2fV", urc_volts_);
+        std::snprintf(buf, sizeof(buf), "URC %.2fV", urc_volts_);
     }
+    set_text(volts_, buf);
 }
 
 }  // namespace ui

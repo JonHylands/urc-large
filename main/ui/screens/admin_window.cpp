@@ -4,6 +4,7 @@
 #include <utility>
 
 #include "ui/backdrop.h"
+#include "ui/draw.h"
 #include "ui/theme.h"
 
 namespace ui {
@@ -88,9 +89,8 @@ void AdminWindow::update_battery() {
     } else {
         std::snprintf(buf, sizeof(buf), "Batt: %.2fV", v);
     }
-    lv_label_set_text(battery_label_, buf);
-    lv_obj_set_style_text_color(battery_label_, v >= kGoodVolts ? pal.good : v >= kWarnVolts ? pal.warning : pal.alert,
-                                0);
+    draw::set_text(battery_label_, buf);
+    draw::set_text_color(battery_label_, v >= kGoodVolts ? pal.good : v >= kWarnVolts ? pal.warning : pal.alert);
 }
 
 }  // namespace ui

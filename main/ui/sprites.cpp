@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
+#include <vector>
 
 #include "esp_heap_caps.h"
 #include "esp_log.h"
@@ -102,6 +104,63 @@ lv_obj_t* arc(lv_obj_t* parent, lv_point_t c, int32_t r, int32_t width, int32_t 
         },
         LV_EVENT_DELETE, s);
     return img;
+}
+
+namespace {
+
+struct Cached {
+    std::string key;
+    lv_image_dsc_t* dsc;
+};
+std::vector<Cached> s_cache;
+
+}  // namespace
+
+const lv_image_dsc_t* cached(const std::string& key, int32_t w, int32_t h,
+                             const std::function<void(const draw::Painter&)>& paint) {
+    for (const Cached& c : s_cache) {
+        if (c.key == key) return c.dsc;
+    }
+    const size_t bytes = size_t(w) * h * 4;
+    auto* px = static_cast<uint8_t*>(heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM));
+    auto* dsc = static_cast<lv_image_dsc_t*>(heap_caps_calloc(1, sizeof(lv_image_dsc_t), MALLOC_CAP_DEFAULT));
+    if (!px || !dsc) {
+        ESP_LOGE(TAG, "%s: out of memory (%dx%d)", key.c_str(), int(w), int(h));
+        heap_caps_free(px);
+        heap_caps_free(dsc);
+        s_cache.push_back({key, nullptr});  // don't retry on every draw
+        return nullptr;
+    }
+    std::memset(px, 0, bytes);
+    // Draw through a temporary canvas (with no OS, LVGL draws as it goes).
+    lv_obj_t* canvas = lv_canvas_create(lv_layer_sys());
+    lv_obj_set_hidden(canvas, true);
+    lv_canvas_set_buffer(canvas, px, w, h, LV_COLOR_FORMAT_ARGB8888);
+    lv_layer_t layer;
+    lv_canvas_init_layer(canvas, &layer);
+    paint(draw::Painter{&layer, {0, 0}});
+    lv_canvas_finish_layer(canvas, &layer);
+    lv_obj_delete(canvas);
+
+    dsc->header.magic = LV_IMAGE_HEADER_MAGIC;
+    dsc->header.cf = LV_COLOR_FORMAT_ARGB8888;
+    dsc->header.w = uint32_t(w);
+    dsc->header.h = uint32_t(h);
+    dsc->header.stride = uint32_t(w * 4);
+    dsc->data_size = uint32_t(bytes);
+    dsc->data = px;
+    s_cache.push_back({key, dsc});
+    return dsc;
+}
+
+void clear() {
+    for (const Cached& c : s_cache) {
+        if (!c.dsc) continue;
+        lv_image_cache_drop(c.dsc);
+        heap_caps_free(const_cast<uint8_t*>(c.dsc->data));
+        heap_caps_free(c.dsc);
+    }
+    s_cache.clear();
 }
 
 }  // namespace ui::sprites

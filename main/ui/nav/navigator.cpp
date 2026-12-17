@@ -197,6 +197,7 @@ void Navigator::rebuild_all() {
     if (w) w->discard_screen();
     // No screen uses the backdrops now: re-render them for the new theme.
     backdrop::clear();
+    sprites::clear();
     if (w) {
         lv_screen_load(w->screen());
         w->on_activate();

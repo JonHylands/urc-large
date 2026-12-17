@@ -1,10 +1,12 @@
 #include "ui/screens/card_window.h"
 
+#include <cstdio>
 #include <memory>
 #include <utility>
 
 #include "esp_log.h"
 #include "ui/backdrop.h"
+#include "ui/sprites.h"
 #include "ui/theme.h"
 
 namespace ui {
@@ -22,16 +24,30 @@ constexpr int32_t kDialR = 122;
 constexpr int32_t kCaptionY = 48;
 constexpr int32_t kLabelY = 362;
 constexpr int32_t kStatusY = 404;
+constexpr lv_area_t kDialBox = {kDial.x - kDialR - 6, kDial.y - kDialR - 6, kDial.x + kDialR + 6, kDial.y + kDialR + 6};
 
 }  // namespace
 
 void draw_tick_ring(const Painter& p, lv_point_t c, int32_t r, lv_color_t edge) {
-    p.disc(c, r, kConeBg, LV_OPA_COVER, 2, edge);
-    // Minor ticks every 5 degrees, major every 45.
-    for (int a = 0; a < 360; a += 5) {
-        const bool major = a % 45 == 0;
-        p.line(polar(c, float(a), float(r - (major ? 14 : 10))), polar(c, float(a), float(r - 4)),
-               major ? kTickMajor : kTickMinor, major ? 3 : 2);
+    const auto paint = [r, edge](const Painter& q, lv_point_t at) {
+        q.disc(at, r, kConeBg, LV_OPA_COVER, 2, edge);
+        // Minor ticks every 5 degrees, major every 45.
+        for (int a = 0; a < 360; a += 5) {
+            const bool major = a % 45 == 0;
+            q.line(polar(at, float(a), float(r - (major ? 14 : 10))), polar(at, float(a), float(r - 4)),
+                   major ? kTickMajor : kTickMinor, major ? 3 : 2);
+        }
+    };
+    // As a pre-rendered image: 72 lines and a masked disc cost ~10 ms a
+    // frame, and the cards redraw the dial on every frame of a swipe.
+    char key[32];
+    std::snprintf(key, sizeof(key), "tick_ring %d %06x", int(r), unsigned(lv_color_to_u32(edge) & 0xFFFFFF));
+    const int32_t size = 2 * r + 3;
+    const lv_image_dsc_t* img = sprites::cached(key, size, size, [&](const Painter& q) { paint(q, {r + 1, r + 1}); });
+    if (img) {
+        p.image(img, {c.x, c.y});
+    } else {
+        paint(p, c);
     }
 }
 
@@ -44,8 +60,12 @@ void CardWindow::build(lv_obj_t* scr) {
     screen_ = scr;
     backdrop::apply(scr, accent_);
 
+    // Only the dial is drawn: its canvas covers just the dial (and the rim it
+    // lights when pressed), so a refresh redraws that and not the screen.
     canvas_ = make_canvas(
         scr, [](lv_event_t* e) { static_cast<CardWindow*>(lv_event_get_user_data(e))->draw(e); }, this);
+    lv_obj_set_pos(canvas_, kDialBox.x1, kDialBox.y1);
+    lv_obj_set_size(canvas_, lv_area_get_width(&kDialBox), lv_area_get_height(&kDialBox));
 
     lv_obj_t* caption = make_label(scr, &lv_font_montserrat_14, kDim);
     lv_obj_set_style_text_letter_space(caption, 5, 0);
@@ -83,10 +103,13 @@ void CardWindow::build(lv_obj_t* scr) {
 }
 
 void CardWindow::draw(lv_event_t* e) {
-    const Painter p = painter_for(e);
+    // In screen coordinates: shift the origin back by the canvas's position.
+    Painter p = painter_for(e);
+    p.o.x -= kDialBox.x1;
+    p.o.y -= kDialBox.y1;
     const bool pressed = lv_obj_has_state(screen_, LV_STATE_PRESSED);
     draw_tick_ring(p, kDial, kDialR, pressed ? accent_ : kRing);
-    if (pressed) p.arc(kDial, kDialR + 2, 4, 0, 360, accent_);
+    if (pressed) p.ring(kDial, kDialR + 3, 4, accent_);
     if (item_.preview) item_.preview(p, kDial, accent_);
 }
 
@@ -94,10 +117,17 @@ void CardWindow::refresh() {
     if (!status_) return;
     if (item_.status) {
         const CardStatus s = item_.status(accent_);
-        lv_label_set_text(status_, s.text.c_str());
-        lv_obj_set_style_text_color(status_, s.color, 0);
+        set_text(status_, s.text.c_str());
+        set_text_color(status_, s.color);
     }
-    lv_obj_invalidate(canvas_);  // previews may show live data
+    // A live preview: redraw the dial when its data may have changed.
+    if (item_.preview.version) {
+        const uint32_t v = item_.preview.version();
+        if (v != preview_version_) {
+            preview_version_ = v;
+            lv_obj_invalidate(canvas_);
+        }
+    }
 }
 
 void CardWindow::on_activate() {

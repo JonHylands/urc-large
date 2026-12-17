@@ -4,6 +4,7 @@
 
 #include "esp_heap_caps.h"
 #include "ui/backdrop.h"
+#include "ui/draw.h"
 #include "ui/theme.h"
 
 namespace ui {
@@ -149,9 +150,9 @@ void DiagnosticsWindow::update_status() {
     const size_t sram = heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024;
     char buf[96];
     std::snprintf(buf, sizeof(buf), "batt %.2f V\nsram %u K  psram %u K", v, unsigned(sram), unsigned(psram));
-    lv_label_set_text(status_label_, buf);
+    draw::set_text(status_label_, buf);
     const auto& pal = palette();
-    lv_obj_set_style_text_color(status_label_, v >= 3.7f ? pal.good : v >= 3.4f ? pal.warning : pal.alert, 0);
+    draw::set_text_color(status_label_, v >= 3.7f ? pal.good : v >= 3.4f ? pal.warning : pal.alert);
 }
 
 void DiagnosticsWindow::on_screen_touch(lv_event_t* e) {

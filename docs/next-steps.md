@@ -82,6 +82,13 @@ few ms. What mattered, measured on the board:
   never move. History went from 56 to 37 ms a reading, Flow from 43 to 29.
 - `Painter::dashed_line`: LVGL dashes only horizontal and vertical lines, so the map's line to
   the target used to draw solid.
+- Menu cards: the dial is its own canvas, redrawn only when a live preview's data changes
+  (`CardPreview::version`, the robot's packet count); idle cards draw nothing (they redrew the
+  whole screen every second, 62 ms). `ui/sprites.h` caches pre-rendered images (the tick ring,
+  the preview's scaled Roz), dropped on a theme change. The pressed dial's rim never showed (an
+  arc from 0 to 360 is empty); it does now.
+- Swipe frames are ~50 ms (were ~80): the floor is PSRAM bandwidth (the backdrop alone is ~27 ms
+  a full screen). Faster PSRAM (120 MHz, experimental on the S3) is the remaining lever; not tried.
 - Still heavy, if it matters: the IMU page while yaw turns (~74 ms; ticks, marks and attitude
   disc), Servos while the pose changes (~46 ms), and the radar while turning (~53 ms).
 
