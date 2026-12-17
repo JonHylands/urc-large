@@ -6,6 +6,17 @@ A new version of the Universal Robot Controller (URC), written in C++ with LVGL 
 
 The predecessor is the MicroPython URC in `../urc` (240×240 GC9A01).
 
+<table>
+  <tr>
+    <td><img src="docs/images/urc-roz-ranges.png" width="360" alt="Roz's SENSORS ranges page on the URC"></td>
+    <td><img src="docs/images/web-roz-ranges.png" width="360" alt="The same page in the web URC on a phone"></td>
+  </tr>
+  <tr>
+    <td align="center">Roz's SENSORS screen, ranges page, on the URC</td>
+    <td align="center">The same page in the web URC, on a phone</td>
+  </tr>
+</table>
+
 ## Status
 
 Working so far:
