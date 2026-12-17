@@ -103,12 +103,18 @@ ui::ChainPtr build_chain(board::Board& b) {
     ui::watch_control_requests(roz, blue);
     ui::MenuItem roz_mission_item = roz_missions->item();
     roz_mission_item.action = ui::control_gate(roz, blue, roz_mission_item.action);
+    // So does Crawler (crawler/python/autonomy/control.py). Its STM32 also watches the HELLOs:
+    // once it has seen one, six seconds without one while a mission runs stops the robot.
+    crawler.set_says_hello(true);
+    ui::watch_control_requests(crawler, orange);
+    ui::MenuItem crawler_mission_item = crawler_missions->item();
+    crawler_mission_item.action = ui::control_gate(crawler, orange, crawler_mission_item.action);
     return std::make_shared<ui::WindowChain>(
         "robots",
         std::vector<ui::WindowPtr>{
             std::make_shared<RobotWindow>(
                 "CRAWLER", &ui::images::crawler(), orange,
-                std::vector<ui::MenuItem>{crawler_missions->item(),
+                std::vector<ui::MenuItem>{crawler_mission_item,
                                           todo("SENSORS", cards::radar(crawler), cards::link_status(crawler)),
                                           todo("MOTORS", cards::gauge())},
                 [crawler_missions] { crawler_missions->opened(); }),
