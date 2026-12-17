@@ -205,6 +205,13 @@ buffer) should be fine.
   Checked on the URC with injected packets and on the web URC with the simulator; not yet with
   real servos. `tools/robot_sim.py` now has per-servo torque, honours `servos_ms`, and sends
   positions and loads, moving one relaxed part at a time by hand.
+- **The protocol is defined once** (2026-12-17, Roz work list task 18): see the README's
+  Protocol section and `docs/protocol.md`. `protocol/test_urc_protocol.py` checks the
+  examples, that the docs are current, that every type the C++ and JS send or handle is in the
+  schema, that the simulator's packets match, and that Roz's copy is identical. On the way it
+  found that the simulator crashed on CALIBRATE-SAVE with no calibration running, and ignored
+  SHUTDOWN (both fixed). Open: `obstacle` is a string from Roz (always "-----") but a number
+  from the Crawler, and the URC only reads a number.
 - **One URC controls Roz** (Jon, 2026-12-17). The first URC heard has control and keeps it
   between missions. Another asks (TAKE CONTROL) and the controller gets ALLOW / NO; a
   controller silent for 10 s loses it to the next URC heard. A handover during a mission ends

@@ -34,6 +34,19 @@ Working so far:
 
 Not ported yet: PID, the other robots' sensors, motors and the Crawler's cone map.
 
+## Protocol
+
+Every packet between a URC and a robot is defined once, in
+`protocol/urc_protocol.schema.json` (JSON Schema). The reference, `docs/protocol.md`, is
+generated from it. `protocol/urc_protocol.py` checks packets against it: run it on a single
+packet, a log (`log FILE`) or the schema's own examples. The simulator warns about any packet
+that doesn't match, and so do the dev console's `rx`/`tx` and `log 10 check`. Roz keeps an
+identical copy of both files. To change the protocol, edit the schema, then:
+
+    python3 protocol/urc_protocol.py docs docs/protocol.md
+    cp protocol/urc_protocol.py protocol/urc_protocol.schema.json ../Roz/python/roz/
+    python3 -m unittest discover -s protocol
+
 ## Robot link
 
 Each robot's MAC goes in `data/robots.json`, which git ignores. Copy `data/robots.example.json` to create it. `idf.py flash` writes it to the URC's `/data` partition, which is read at boot.

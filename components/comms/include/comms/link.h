@@ -2,48 +2,9 @@
 // JSON object per packet. Packets longer than ESP-NOW's 250 bytes (up to
 // about 3.9 KB) are split into fragments and rejoined (comms/fragment.h).
 //
-//   URC -> robot   {"type": "MISSION-STARTED", "mission_name": ...}
-//                  {"type": "MISSION-STATUS", "paused": bool}
-//                  {"type": "MISSION-ENDED"}
-//                  {"type": "GET_PID"}
-//                  {"type": "SET_PID", "p_value": .., "i_value": .., "d_value": ..}
-//   robot -> URC   telemetry, no type field, any subset of:
-//                  rv, heading, pos [x,y], t_pos [x,y], t_name, nav, obstacle,
-//                  gps_sc, gps_sf, state, pid_p, pid_i, pid_d
-//                  and, from Roz (since 2026-12-17; each only once it's known):
-//                  rng [F,FL,FR,L,R] mm, att [pitch,roll] deg, ht [temp C, servo id],
-//                  ps power source, lt loop time ms
-//
-// Missions, as the robot describes them: comms/missions.h.
-//
-// Roz's SENSORS screen (between missions):
-//   URC -> robot   {"type": "SENSORS-START"}, {"type": "SENSORS-STOP"}
-//                  {"type": "SENSORS-START", "servos_ms": 200}   SERVOS: servo packets faster
-//                  {"type": "TORQUE", "on": bool}       all servos
-//                  {"type": "TORQUE", "id": 1..16, "on": bool}   one servo
-//   robot -> URC   {"type": "sensors", rng: [F,FL,FR,L,R] averaged mm,
-//                   raw: [5] latest mm, imu: [pitch, roll, yaw] deg,
-//                   flow: [dx, dy] counts, rv, ps, btn: 0/1,
-//                   pose: [LF, RF, LR, RR coxa, head yaw, tail base, tail end]
-//                   present positions}  10 Hz
-//                  {"type": "servos", t: [16] temps C, v: [16] volts x10,
-//                   q: [16] torque 0/1, p: [16] present position (-1: no
-//                   answer), l: [16] load percent}  2 Hz, or servos_ms
-//                   (servo ids 1..16; about 300 bytes, so two fragments)
-//
-// Roz's POWER screen (the SENSORS stream, and):
-//   URC -> robot   {"type": "SHUTDOWN"}   end any mission, torque off, halt the Pi
-//   robot -> URC   {"type": "shutdown", "s": 20}   halting: safe to cut power in s seconds
-//
-// Which URC controls Roz (Roz's python/roz/control.py, ui/control_overlay.h):
-//   URC -> robot   {"type": "HELLO", "name": "URC ba:74"}   every 2 s (set_says_hello)
-//                  {"type": "CONTROL-REQUEST", "name": ...}  ask the controller for control
-//                  {"type": "CONTROL-ANSWER", "for": id, "allow": true}   the controller's answer
-//   robot -> URC   {"to": id, "type": "control", "you": bool, "by": name}  (+ "asking"/"denied")
-//                  {"to": id, "type": "control-request", "urc": id, "name": name}
-//                  {"type": "busy", "mission": name}   SENSORS-START refused: a mission is running
-//   Roz's bridge adds "urc" (the sender's MAC) to each packet it passes on, and sends a
-//   packet that starts {"to":"<mac>", only to that URC (peer/urc_peer).
+// The packets themselves are defined once, in protocol/urc_protocol.schema.json
+// (the reference: docs/protocol.md). Change them there; the protocol tests check
+// that every type sent or handled here is in it.
 //
 // Packets arrive in the WiFi task and are queued; poll() (run from an LVGL
 // timer) applies them, so everything else here is used from the LVGL task.

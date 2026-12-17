@@ -2,17 +2,8 @@
 // Calibration, Competition, ...), each with an accent and its missions, each
 // with a description and the run screen to use.
 //
-//   URC -> robot   {"type": "MISSION-CATEGORIES"}
-//   robot -> URC   {"type": "categories", "list": [{"name", "accent": "RRGGBB",
-//                   "count", "desc"}, ...]}                      in display order
-//   URC -> robot   {"type": "MISSION-LIST", "cat": name}
-//   robot -> URC   {"type": "missions", "cat": name, "list": [{"name", "screen",
-//                   "desc", "steps": [text, ...]}, ...]}
-//
-// Calibration missions (screen "calibrate") also exchange:
-//   robot -> URC   {"type": "calib", "p": 0..100, "q": 0..3, "msg": text,
-//                   "ready": bool, "saved": bool}              any subset
-//   URC -> robot   {"type": "CALIBRATE-SAVE"}
+// The packets (MISSION-CATEGORIES / categories, MISSION-LIST / missions, calib,
+// CALIBRATE-SAVE) are defined in protocol/urc_protocol.schema.json (docs/protocol.md).
 //
 // Replies can be long: they're split into fragments (comms/fragment.h).
 #pragma once

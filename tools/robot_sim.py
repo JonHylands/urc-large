@@ -162,6 +162,8 @@ class Robot:
         return False
 
     def calib_progress(self):
+        if self.calib_start is None:   # CALIBRATE-SAVE with no calibration running
+            return 0
         return min(100, int(100 * (time.monotonic() - self.calib_start) / CALIBRATE_S))
 
     def calib_packet(self):
@@ -413,6 +415,12 @@ class Roz(Robot):
             self.servos_ms = int(packet.get("servos_ms") or 500)
             print(f"   sensors screen {'open' if self.sensors else 'closed'}"
                   + (f" (servos every {self.servos_ms} ms)" if self.sensors else ""))
+        elif kind == "SHUTDOWN":
+            # The POWER screen: Roz ends any mission, lies down, and halts its Pi.
+            self.running = False
+            self.torque = [False] * 16
+            send({"type": "shutdown", "s": 20})
+            print("   shutting down (pretend): safe to cut power in 20 s")
         elif kind == "TORQUE":
             on, sid = bool(packet.get("on")), packet.get("id")
             if sid is None:
@@ -537,6 +545,17 @@ class Roz(Robot):
         }
 
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "protocol"))
+import urc_protocol  # noqa: E402  (protocol/: the one definition of the packets)
+
+
+def off_protocol(packet, direction):
+    """Say so if a packet doesn't match protocol/urc_protocol.schema.json."""
+    errors = urc_protocol.check(packet, direction)
+    if errors:
+        print("!! off the protocol: " + "; ".join(errors))
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("robot", choices=sorted(ROBOTS))
@@ -580,6 +599,7 @@ def main():
 
     def send(obj):
         obj = getattr(robot, "address", lambda o: o)(obj)
+        off_protocol(obj, "to_urc")
         line = json.dumps(obj, separators=(",", ":"))
         try:
             parts = splitter.split(line)
@@ -625,6 +645,7 @@ def main():
                     print(f"<- {payload}")
                     if isinstance(packet, dict):
                         packet["urc"] = mac.lower()   # as Roz's bridge does
+                    off_protocol(packet, "to_robot")
                     robot.handle(packet, send)
                 elif line and line != "K":
                     print(f"   bridge: {line}")
@@ -658,6 +679,7 @@ def main_web(args):
 
     def send(obj):
         obj = getattr(robot, "address", lambda o: o)(obj)
+        off_protocol(obj, "to_urc")
         server.send(obj)
         if not args.quiet or "pid_p" in obj:
             line = json.dumps(obj, separators=(",", ":"))
@@ -674,6 +696,7 @@ def main_web(args):
                 except queue.Empty:
                     break
                 print(f"<- {json.dumps(packet, separators=(',', ':'))}")
+                off_protocol(packet, "to_robot")
                 robot.handle(packet, send)
             now = time.monotonic()
             robot.step(now - last)
