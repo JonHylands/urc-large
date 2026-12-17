@@ -16,7 +16,8 @@ mm, heading in degrees with 0 along +x and increasing toward +y, telemetry at
 its five range sensors (and the URC's radar) have something to see. Besides
 Roz's real keys it sends the ones URC-LARGE proposes: rng, att, ht, ps, lt.
 Between missions it serves the SENSORS screen (SENSORS-START/STOP, TORQUE),
-lying down with its legs, head and tail being moved by hand.
+lying down while someone moves its legs, head and tail by hand, one part
+at a time (servos with torque on hold still).
 
 Needs pyserial (not with --web). Ctrl-C to stop.
 """
@@ -294,8 +295,10 @@ class Roz(Robot):
         self.reset()
         self.temp = 38.0
         self.phase = 0.0
-        self.sensors = False              # the URC's SENSORS screen is open
-        self.torque = False               # lying down: relaxed
+        self.sensors = False              # the URC's SENSORS or SERVOS screen is open
+        self.servos_ms = 500              # servo packets this often (the SERVOS screen asks for 200)
+        self.torque = [False] * 16        # lying down: relaxed
+        self.pos = [float(v) for v in self.LYING]   # present positions, ids 1..16
         self.next_sensors = self.next_servos = 0.0
         self.t0 = time.monotonic()
 
@@ -325,29 +328,56 @@ class Roz(Robot):
             print("   mission ended")
         elif kind in ("SENSORS-START", "SENSORS-STOP"):
             self.sensors = kind == "SENSORS-START"
-            print(f"   sensors screen {'open' if self.sensors else 'closed'}")
+            self.servos_ms = int(packet.get("servos_ms") or 500)
+            print(f"   sensors screen {'open' if self.sensors else 'closed'}"
+                  + (f" (servos every {self.servos_ms} ms)" if self.sensors else ""))
         elif kind == "TORQUE":
-            self.torque = bool(packet.get("on"))
-            print(f"   torque {'on' if self.torque else 'off'}")
+            on, sid = bool(packet.get("on")), packet.get("id")
+            if sid is None:
+                self.torque = [on] * 16
+            elif 1 <= int(sid) <= 16:
+                self.torque[int(sid) - 1] = on
+            print(f"   torque {'on' if on else 'off'}: {'all' if sid is None else f'servo {sid}'}")
         else:
             super().handle(packet, send)
 
+    # Standing (the IK at rest), for the hand to unfold a leg toward.
+    STANDING = {1: 599, 3: 456, 5: 428, 2: 424, 4: 566, 6: 594, 7: 424, 9: 456, 11: 428, 8: 599, 10: 566, 12: 594}
+    # What the hand moves, in turn, 8 s each: the four legs (unfolding toward standing and back),
+    # the head (yaw and pitch) and the tail (both servos).
+    HAND_PARTS = ((1, 3, 5), (2, 4, 6), (7, 9, 11), (8, 10, 12), (13, 16), (14, 15))
+    HAND_SECONDS = 8.0
+
+    def move_by_hand(self, t):
+        """Someone moves one part of Roz at a time by hand. Servos holding (torque on) stay put."""
+        part = int(t // self.HAND_SECONDS) % len(self.HAND_PARTS)
+        b = math.sin(math.pi * (t % self.HAND_SECONDS) / self.HAND_SECONDS) ** 2   # 0 -> 1 -> 0
+        for sid in range(1, 17):
+            rest = self.LYING[sid - 1]
+            target = float(rest)
+            if sid in self.HAND_PARTS[part]:
+                if sid in self.STANDING:
+                    target = rest + (self.STANDING[sid] - rest) * b
+                else:
+                    swing = {13: -160, 16: 90, 14: 120, 15: 260}[sid]
+                    target = rest + swing * math.sin(2 * math.pi * (t % self.HAND_SECONDS) / self.HAND_SECONDS)
+            if not self.torque[sid - 1]:
+                self.pos[sid - 1] += (target - self.pos[sid - 1]) * 0.3
+
     def side_packets(self, now):
-        """Packets for the SENSORS screen (between missions): sensors at 10 Hz, servos at 2 Hz.
-        Lying still in Roz.LYING_POSE, with someone gently moving it by hand (unless torque is
-        on): the front-left leg swings about 10 degrees and the head about 15."""
+        """Packets for the SENSORS and SERVOS screens (between missions): sensors at 10 Hz, servos
+        every servos_ms. Lying in Roz.LYING_POSE, with someone moving one part at a time by hand
+        (only the servos that are relaxed move)."""
         if not self.sensors or self.running:
             return []
         out = []
         t = now - self.t0
         if now >= self.next_sensors:
             self.next_sensors = now + 0.1
+            self.move_by_hand(t)
             hx, hy = self.head()
             rng = [min(RANGE_MAX, ray(hx, hy, self.heading + a)) for a in SENSORS]
-            pose = [self.LYING[i - 1] for i in self.POSE_IDS]
-            if not self.torque:
-                pose[0] += int(35 * math.sin(t * 0.5))
-                pose[4] += int(50 * math.sin(t * 0.3))
+            pose = [round(self.pos[i - 1]) for i in self.POSE_IDS]
             out.append({"type": "sensors", "rng": [round(r) for r in rng],
                         "raw": [round(min(RANGE_MAX, r + random.uniform(-15, 15))) for r in rng],
                         "imu": [-3 + random.randint(-1, 1), 1 + random.randint(-1, 1), round(self.heading) % 360],
@@ -356,11 +386,13 @@ class Roz(Robot):
                         "btn": 1 if int(t) % 15 == 0 else 0, "pose": pose})
         # Never both at once: the GEEK's USB input buffer can't take two packets in one burst.
         elif now >= self.next_servos:
-            self.next_servos = now + 0.5
+            self.next_servos = now + self.servos_ms / 1000
             temps = [36 + (i * 7) % 9 for i in range(16)]
             temps[10] = 52  # LR tibia runs warm
             out.append({"type": "servos", "t": temps, "v": [round(self.volts * 10) - (i % 2) for i in range(16)],
-                        "q": [1 if self.torque else 0] * 16})
+                        "q": [1 if on else 0 for on in self.torque],
+                        "p": [round(v) for v in self.pos],
+                        "l": [(8 + i % 5) if on else 0 for i, on in enumerate(self.torque)]})
         return out
 
     def head(self):

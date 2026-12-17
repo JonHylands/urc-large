@@ -11,6 +11,7 @@ import { topdown, pose as poseGeom } from '../roz_geom.js';
 import { C, RANGE_MAX_MM, CONE_MAX, CONE_HALF, OBSTACLE_MM, rangeColor, drawAttitude } from './roz_draw.js';
 import { SensorSession, SensorPage, HISTORY, tempColor, voltsColor, drawTitle, drawNote, buttonRect } from './roz_page.js';
 import { makeRozServos } from './roz_servos.js';
+import { SERVO, EDGE, BRACKET, PLATE, SHELL, SHELL_EDGE, lerp, turn, NECK, TAIL_BASE, poseFromSensors, bboxCentre } from './roz_body.js';
 
 const LH14 = lineHeight(14), LH20 = lineHeight(20);
 const round = Math.round;
@@ -252,58 +253,7 @@ class PowerPage extends SensorPage {
 // the head turns about the neck's base with Head Yaw, and the tail bends at
 // Tail Base and Tail End. Pivots and signs as Roz's log viewer.
 
-const SERVO = 0x2b3238, EDGE = 0x8fa3ad, BRACKET = 0xc9d2d7, PLATE = 0x7d8a92, SHELL = 0xa3aeb5, SHELL_EDGE = 0x5b6870;
-
-const lerp = (a, b, t) => ({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
-// Rotate q about o by deg (positive = clockwise from above, toward the right).
-function turn(q, o, deg) {
-  const t = deg * DEG, c = Math.cos(t), s = Math.sin(t);
-  return { x: o.x + (q.x - o.x) * c - (q.y - o.y) * s, y: o.y + (q.x - o.x) * s + (q.y - o.y) * c };
-}
-
-// LF, RF, LR, RR (robot.py JOINT_DEFINITIONS, LEG_DEFINITIONS).
-const COXA = [
-  { neutral: 673, sign: -1, xs: 1, ys: -1, pivot: { x: 84, y: -49 } },
-  { neutral: 350, sign: 1, xs: 1, ys: 1, pivot: { x: 84, y: 49 } },
-  { neutral: 350, sign: 1, xs: -1, ys: -1, pivot: { x: -84, y: -49 } },
-  { neutral: 673, sign: -1, xs: -1, ys: 1, pivot: { x: -84, y: 49 } },
-];
-const UNITS_PER_RAD = (180 / Math.PI) * 1023 / 300;
-const DEG_PER_UNIT = 300 / 1024;
-const REACH = 107.7;
-const NECK = { x: poseGeom.neckPivotMm, y: 0 };
-const TAIL_BASE = { x: -123, y: 0 };
 const LEG_IDS = [[1, 3, 5], [2, 4, 6], [7, 9, 11], [8, 10, 12]];
-
-function poseFrom(s) {
-  const p = { hip: [], foot: [] };
-  for (let i = 0; i < 4; i++) {
-    const c = COXA[i];
-    const a = s.has_pose ? (c.sign * (s.pose[i] - c.neutral)) / UNITS_PER_RAD : Math.atan2(40, 100);
-    p.hip[i] = c.pivot;
-    p.foot[i] = { x: c.pivot.x + REACH * c.xs * Math.sin(a), y: c.pivot.y + REACH * c.ys * Math.cos(a) };
-  }
-  const yaw = s.has_pose ? s.pose[4] : 511, base = s.has_pose ? s.pose[5] : 511, end = s.has_pose ? s.pose[6] : 511;
-  p.headYaw = -(yaw - 511) * DEG_PER_UNIT;
-  const b1 = (base - 511) * DEG_PER_UNIT, b2 = (end - 511) * DEG_PER_UNIT;
-  p.tailJoint = turn({ x: -188, y: 0 }, TAIL_BASE, -b1);
-  p.tailTip = turn({ x: p.tailJoint.x - 134, y: p.tailJoint.y }, p.tailJoint, -(b1 + b2));
-  return p;
-}
-
-function bboxCentre(p) {
-  let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
-  const add = (v, pad) => {
-    x0 = Math.min(x0, v.x - pad); x1 = Math.max(x1, v.x + pad);
-    y0 = Math.min(y0, v.y - pad); y1 = Math.max(y1, v.y + pad);
-  };
-  const HEAD = [{ x: 335, y: -26 }, { x: 335, y: 26 }, { x: 247, y: -74 }, { x: 247, y: 74 }, { x: 211, y: -55 }, { x: 211, y: 55 }];
-  for (const v of HEAD) add(turn(v, NECK, p.headYaw), 0);
-  for (const v of [{ x: 35, y: -104 }, { x: 35, y: 104 }, { x: -40, y: -104 }, { x: -40, y: 104 }]) add(v, 0);
-  for (let i = 0; i < 4; i++) add(p.foot[i], 15);
-  add(p.tailTip, 15);
-  return { x: (x0 + x1) / 2, y: (y0 + y1) / 2 };
-}
 
 // Text in coloured runs, left-aligned at (x, y top): [[text, colour], ...]. Returns the width.
 function drawRuns(ctx, runs, x, y, size) {
@@ -322,7 +272,7 @@ class ServosPage extends SensorPage {
     this.placed = false;
     this.cx = C;
     this.cy = C;
-    this.pose = poseFrom(session.s);
+    this.pose = poseFromSensors(session.s);
   }
 
   buildPage() {
@@ -335,7 +285,7 @@ class ServosPage extends SensorPage {
   // Pose, and ease the drawing's centre toward the new pose's bounding box.
   refreshPage() {
     const S = ServosPage.S;
-    this.pose = poseFrom(this.s);
+    this.pose = poseFromSensors(this.s);
     const mid = bboxCentre(this.pose);
     const tx = C - mid.y * S, ty = (ServosPage.AREA_TOP + ServosPage.AREA_BOTTOM) / 2 + mid.x * S;
     if (!this.placed) {

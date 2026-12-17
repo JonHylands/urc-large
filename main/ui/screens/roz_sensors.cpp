@@ -10,6 +10,7 @@
 #include "ui/backdrop.h"
 #include "ui/images/roz_pose.h"
 #include "ui/images/roz_topdown.h"
+#include "ui/screens/roz_body.h"
 #include "ui/screens/roz_draw.h"
 #include "ui/screens/roz_page.h"
 #include "ui/theme.h"
@@ -26,12 +27,6 @@ constexpr int64_t kFreshUs = 1'500'000;
 constexpr uint32_t kRestartMs = 2000;       // resend SENSORS-START this often while nothing comes
 constexpr size_t kTraceMax = 400;
 
-const lv_color_t kServo = lv_color_hex(0x2B3238);
-const lv_color_t kEdge = lv_color_hex(0x8FA3AD);
-const lv_color_t kBracket = lv_color_hex(0xC9D2D7);
-const lv_color_t kPlate = lv_color_hex(0x7D8A92);
-const lv_color_t kShell = lv_color_hex(0xA3AEB5);
-const lv_color_t kShellEdge = lv_color_hex(0x5B6870);
 
 bool get_numbers(const cJSON* obj, const char* key, float* out, int n) {
     const cJSON* a = cJSON_GetObjectItemCaseSensitive(obj, key);
@@ -722,77 +717,11 @@ private:
 
 // ---- 6. servos: Roz in his real pose, temperatures, torque ----
 //
-// Seen from above only 7 servos matter: each leg swings about its coxa pivot,
-// the head turns about the neck's base with Head Yaw, and the tail bends at
-// Tail Base and Tail End. Pivots and signs as Roz's log viewer
-// (viewer/timeline.html, rozPose/drawRoz); the head and tail signs are its
-// guesses.
+// Roz posed from the servos, from above: see roz_body.h.
 
-struct Vec {
-    float x, y;  // body frame mm: x forward, y right
-};
+using namespace roz_body;
 
-Vec lerp(Vec a, Vec b, float t) { return {a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t}; }
-
-// Rotate q about o by deg (positive = clockwise from above, toward the right).
-Vec turn(Vec q, Vec o, float deg) {
-    const float t = deg * kDegToRad, c = std::cos(t), s = std::sin(t);
-    return {o.x + (q.x - o.x) * c - (q.y - o.y) * s, o.y + (q.x - o.x) * s + (q.y - o.y) * c};
-}
-
-struct Coxa {
-    int neutral, sign, x_sign, y_sign;
-    Vec pivot;
-};
-// LF, RF, LR, RR (robot.py JOINT_DEFINITIONS, LEG_DEFINITIONS).
-constexpr Coxa kCoxa[4] = {{673, -1, 1, -1, {84, -49}}, {350, 1, 1, 1, {84, 49}},
-                           {350, 1, -1, -1, {-84, -49}}, {673, -1, -1, 1, {-84, 49}}};
-constexpr float kUnitsPerRad = 180.0f / float(M_PI) * 1023.0f / 300.0f;
-constexpr float kDegPerUnit = 300.0f / 1024.0f;
-constexpr float kReach = 107.7f;            // hip to the foot at rest, from above
-constexpr Vec kNeck = {roz_pose_geom::kNeckPivotMm, 0};
-constexpr Vec kTailBase = {-123, 0};
-
-struct Pose {
-    Vec hip[4], foot[4];
-    float head_yaw = 0;                     // degrees, + = right
-    Vec tail_joint, tail_tip;
-};
-
-Pose pose_from(const RozSensors& s) {
-    Pose p;
-    for (int i = 0; i < 4; ++i) {
-        const Coxa& c = kCoxa[i];
-        const float a = s.has_pose ? float(c.sign) * float(s.pose[i] - c.neutral) / kUnitsPerRad
-                                   : std::atan2(40.0f, 100.0f);  // the foot at rest
-        p.hip[i] = c.pivot;
-        p.foot[i] = {c.pivot.x + kReach * float(c.x_sign) * std::sin(a),
-                     c.pivot.y + kReach * float(c.y_sign) * std::cos(a)};
-    }
-    const int yaw = s.has_pose ? s.pose[4] : 511, base = s.has_pose ? s.pose[5] : 511,
-              end = s.has_pose ? s.pose[6] : 511;
-    p.head_yaw = -float(yaw - 511) * kDegPerUnit;
-    const float b1 = float(base - 511) * kDegPerUnit, b2 = float(end - 511) * kDegPerUnit;
-    p.tail_joint = turn({-188, 0}, kTailBase, -b1);  // the tail points back: a right bend is -angle
-    p.tail_tip = turn({p.tail_joint.x - 134, p.tail_joint.y}, p.tail_joint, -(b1 + b2));
-    return p;
-}
-
-// Body-frame bounding box of the posed Roz, as its centre.
-Vec bbox_centre(const Pose& p) {
-    float x0 = 1e9f, x1 = -1e9f, y0 = 1e9f, y1 = -1e9f;
-    const auto add = [&](Vec v, float pad) {
-        x0 = std::min(x0, v.x - pad), x1 = std::max(x1, v.x + pad);
-        y0 = std::min(y0, v.y - pad), y1 = std::max(y1, v.y + pad);
-    };
-    // The head's outline, roughly: the nose and the two rear lobes, turned.
-    static constexpr Vec kHead[] = {{335, -26}, {335, 26}, {247, -74}, {247, 74}, {211, -55}, {211, 55}};
-    for (Vec v : kHead) add(turn(v, kNeck, p.head_yaw), 0);
-    for (Vec v : {Vec{35, -104}, Vec{35, 104}, Vec{-40, -104}, Vec{-40, 104}}) add(v, 0);  // the capsule
-    for (int i = 0; i < 4; ++i) add(p.foot[i], 15);
-    add(p.tail_tip, 15);
-    return {(x0 + x1) / 2, (y0 + y1) / 2};
-}
+constexpr int kLegIds[4][3] = {{1, 3, 5}, {2, 4, 6}, {7, 9, 11}, {8, 10, 12}};
 
 class ServosPage : public SensorPage {
 public:
@@ -967,8 +896,6 @@ protected:
     }
 
 private:
-    static constexpr int kLegIds[4][3] = {{1, 3, 5}, {2, 4, 6}, {7, 9, 11}, {8, 10, 12}};
-
     lv_point_t screen(Vec v) const {
         return {int32_t(std::lround(cx_ + v.y * kS)), int32_t(std::lround(cy_ - v.x * kS))};
     }
