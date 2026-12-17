@@ -35,24 +35,28 @@ class RobotComms:
     def __init__(self):
         self.comms = Telemetry(PENDU_MAC_ADDRESS)
         self.comms.register_telemetry_callback(self.command_callback)
-        self.robot_port = UART(1, baudrate=1000000, tx=43, rx=44, rxbuf=1000, timeout=1000)
+        # rxbuf: a whole long packet (up to ~3.9 KB, sent on as fragments) fits.
+        self.robot_port = UART(1, baudrate=1000000, tx=43, rx=44, rxbuf=4096, timeout=1000)
 
     def command_callback(self, packet):
         print('Got command from URC: {}'.format(packet))
         packet_bytes = json.dumps(packet)
-        print('Length: {}'.format(len(packet_bytes)))
+        print('Length: {}'.format(len(packet_bytes)))  # the whole packet: fragments are joined already
         self.robot_port.write(packet_bytes)
         self.robot_port.write('\n')
 
     def update(self):
         if self.robot_port.any():
             time.sleep_ms(10)
-            bytes = self.robot_port.readline()
-            print('Got command from robot: {}'.format(bytes))
-            self.comms.send_packet(bytes)
+            line = self.robot_port.readline()
+            print('Got command from robot: {}'.format(line[:120]))
+            try:
+                self.comms.send_packet(line)  # split into fragments if long
+            except ValueError as err:     # longer than frag.MAX_MESSAGE
+                print('Not sent: {}'.format(err))
 
 
-print('URC Telemetry on Robot (ESP32)')
+print('URC Telemetry on Robot (ESP32), long packets supported')
 
 led = Pin(21, Pin.OUT)
 led.off()

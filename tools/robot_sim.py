@@ -27,6 +27,14 @@ import time
 
 import serial
 
+# Long packets are split into fragments and joined again (peer/frag.py, the
+# same format as the URC and the robots' bridge). The GEEK bridge passes
+# fragments through untouched: its USB input only takes lines of about 250
+# bytes, so the splitting happens here.
+import os
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "peer"))
+import frag  # noqa: E402
+
 # Old URC telemetry keys (see ../urc/code/*_window.py process_telemetry_packet):
 #   rv volts, heading deg, pos [x,y] m, t_pos [x,y] m, t_name, nav, obstacle,
 #   gps_sc sats, gps_sf fix (0 none, 1 GPS, 2 DGPS), state (Crawler's FSM)
@@ -311,27 +319,65 @@ def main():
     robot = Roz(args.robot) if args.robot == "roz" else Robot(args.robot)
     rate = args.rate or (10.0 if args.robot == "roz" else 5.0)
 
+    splitter = frag.Splitter(236)  # + "S " and the newline: under the GEEK's ~250-byte line limit
+    joiners = {}
+    rx = {"buf": b"", "lines": [], "owed": False}  # serial input, split into lines; send() may read ahead
+
+    def read_lines():
+        rx["buf"] += port.read(4096)
+        while b"\n" in rx["buf"]:
+            raw, rx["buf"] = rx["buf"].split(b"\n", 1)
+            rx["lines"].append(raw)
+
+    def wait_ready(timeout=0.3):
+        """Wait for the bridge's K (it has taken the last S line). Other lines are kept."""
+        end = time.monotonic() + timeout
+        while time.monotonic() < end:
+            for i, raw in enumerate(rx["lines"]):
+                if raw.rstrip(b"\r") == b"K":
+                    del rx["lines"][i]
+                    return True
+            read_lines()
+        return False
+
     def send(obj):
         line = json.dumps(obj, separators=(",", ":"))
-        if len(line) > 240:
-            print(f"!! packet too long ({len(line)} bytes), not sent")
+        try:
+            parts = splitter.split(line)
+        except ValueError as err:
+            print(f"!! {err}, not sent")
             return
-        port.write(f"S {line}\n".encode())
-        if not args.quiet or "pid_p" in obj:
-            print(f"-> {line}")
+        for part in parts:
+            # One line at a time: the GEEK's USB input holds about one line.
+            if rx["owed"] and not wait_ready():
+                print("!! bridge didn't answer K in time (an old bridge?)")
+            port.write(b"S " + part + b"\n")
+            rx["owed"] = True
+        if not args.quiet or "pid_p" in obj or len(parts) > 1:
+            print(f"-> {line[:200]}{'...' if len(line) > 200 else ''}"
+                  + (f"  ({len(line)} bytes in {len(parts)} fragments)" if len(parts) > 1 else ""))
 
     print(f"Simulating {args.robot} on {args.port} at {rate:g} Hz. Ctrl-C to stop.")
     period = 1.0 / rate
     last = next_tx = time.monotonic()
-    buf = b""
     try:
         while True:
-            buf += port.read(512)
-            while b"\n" in buf:
-                raw, buf = buf.split(b"\n", 1)
-                line = raw.decode(errors="replace").strip()
+            read_lines()
+            while rx["lines"]:
+                raw = rx["lines"].pop(0)
+                line = raw.decode(errors="replace").rstrip("\r\n")  # not strip(): a fragment may end in a space
                 if line.startswith("R "):
                     _, mac, payload = line.split(" ", 2)
+                    joiner = joiners.setdefault(mac, frag.Joiner())
+                    drops = joiner.drops
+                    whole = joiner.feed(payload.encode())
+                    if joiner.drops != drops:
+                        print(f"!! {mac}: incomplete long packet dropped")
+                    if whole is None:
+                        continue
+                    payload = whole.decode(errors="replace")
+                    if len(payload) > frag.PACKET:
+                        print(f"   (long packet from {mac}: {len(payload)} bytes)")
                     try:
                         packet = json.loads(payload)
                     except json.JSONDecodeError:
@@ -339,7 +385,7 @@ def main():
                         continue
                     print(f"<- {payload}")
                     robot.handle(packet, send)
-                elif line:
+                elif line and line != "K":
                     print(f"   bridge: {line}")
             now = time.monotonic()
             robot.step(now - last)

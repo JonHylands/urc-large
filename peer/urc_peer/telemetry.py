@@ -3,6 +3,8 @@ import network
 import espnow
 import json
 
+import frag  # long packets: split and joined again (copy peer/frag.py alongside)
+
 
 class Telemetry:
     def __init__(self, peer_mac):
@@ -13,23 +15,43 @@ class Telemetry:
         self.wlan.disconnect()   # Because ESP8266 auto-connects to last Access Point
 
         self.esp_now = espnow.ESPNow()
+        # The default buffer (526 bytes) holds two packets; a long packet
+        # from the URC comes as a burst of up to 16.
+        self.esp_now.config(rxbuf=8192)
         self.esp_now.active(True)
         self.esp_now.irq(self.receive_callback)
         self.esp_now.add_peer(self.peer_mac)
 
         self.telemetry_callback = None
+        self.splitter = frag.Splitter()
+        self.joiner = frag.Joiner()
 
     def register_telemetry_callback(self, callback):
         self.telemetry_callback = callback
 
-    # Packets are JSON strings
+    # Packets are JSON strings; long ones arrive as fragments.
     def process_packet(self, packet_bytes):
-        packet = json.loads(packet_bytes)
+        drops = self.joiner.drops
+        whole = self.joiner.feed(packet_bytes)
+        if self.joiner.drops != drops:
+            print('Incomplete long packet from URC dropped')
+        if whole is None:
+            return
+        try:
+            packet = json.loads(whole)
+        except ValueError:
+            print('Not JSON from URC: {}'.format(whole[:60]))
+            return
         if self.telemetry_callback is not None:
             self.telemetry_callback(packet)
 
+    # Any length up to frag.MAX_MESSAGE: longer than one ESP-NOW packet goes
+    # as fragments. Returns False if any part wasn't acked.
     def send_packet(self, packet_bytes):
-        return self.esp_now.send(self.peer_mac, packet_bytes, True)
+        ok = True
+        for part in self.splitter.split(packet_bytes.rstrip(b'\r\n') if isinstance(packet_bytes, bytes) else packet_bytes):
+            ok = self.esp_now.send(self.peer_mac, part, True) and ok
+        return ok
 
     def receive_callback(self, interface):
         while True:

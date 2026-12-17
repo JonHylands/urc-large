@@ -96,6 +96,22 @@ void handle(const std::string& line) {
         const bool ok = sp != std::string::npos &&
                         comms::Link::get().inject(line.substr(3, sp - 3), line.c_str() + sp + 1);
         say(ok ? "OK\n" : "ERR rx: unknown robot or bad packet\n");
+    } else if (line.rfind("rxskip ", 0) == 0) {
+        // rxskip N ROBOT {json}: as rx, but fragment N is lost (tests rejoining)
+        int skip = -1, at = 0;
+        const size_t sp = line.find(' ', 7);
+        const size_t sp2 = sp == std::string::npos ? sp : line.find(' ', sp + 1);
+        const bool ok = std::sscanf(line.c_str(), "rxskip %d %n", &skip, &at) == 1 && sp2 != std::string::npos &&
+                        comms::Link::get().inject(line.substr(sp + 1, sp2 - sp - 1), line.c_str() + sp2 + 1, skip);
+        say(ok ? "OK\n" : "ERR rxskip: unknown robot or bad packet\n");
+    } else if (line.rfind("tx ", 0) == 0) {
+        // tx ROBOT {json}: send it to ROBOT (split if long)
+        const size_t sp = line.find(' ', 3);
+        comms::Robot* r = sp == std::string::npos ? nullptr : comms::Link::get().find(line.substr(3, sp - 3));
+        cJSON* obj = r ? cJSON_Parse(line.c_str() + sp + 1) : nullptr;
+        const bool ok = obj && r->send(obj);
+        cJSON_Delete(obj);
+        say(ok ? "OK\n" : "ERR tx: unknown robot, bad JSON or send failed\n");
     } else if (std::sscanf(line.c_str(), "tap %d %d", &a[0], &a[1]) == 2) {
         stroke(a[0], a[1], a[0], a[1], 0, 60);
         say("OK\n");
@@ -106,7 +122,7 @@ void handle(const std::string& line) {
         stroke(a[0], a[1], a[2], a[3], a[4], a[5]);
         say("OK\n");
     } else if (!line.empty()) {
-        say("ERR commands: snap | tap X Y | swipe X0 Y0 X1 Y1 MS | hold X0 Y0 X1 Y1 MS HOLD_MS | rx ROBOT JSON\n");
+        say("ERR commands: snap | tap X Y | swipe X0 Y0 X1 Y1 MS | hold X0 Y0 X1 Y1 MS HOLD_MS | rx ROBOT JSON | rxskip N ROBOT JSON | tx ROBOT JSON\n");
     }
 }
 
@@ -119,7 +135,7 @@ void task(void*) {
             if (buf[i] == '\n' || buf[i] == '\r') {
                 handle(line);
                 line.clear();
-            } else if (line.size() < 300) {
+            } else if (line.size() < 4200) {  // rx can carry a long (fragmented) packet
                 line += buf[i];
             }
         }
@@ -129,7 +145,7 @@ void task(void*) {
 }  // namespace
 
 void start() {
-    usb_serial_jtag_driver_config_t cfg = {.tx_buffer_size = 4096, .rx_buffer_size = 512};
+    usb_serial_jtag_driver_config_t cfg = {.tx_buffer_size = 4096, .rx_buffer_size = 4096};
     if (usb_serial_jtag_driver_install(&cfg) != ESP_OK) {
         ESP_LOGW(TAG, "USB serial driver install failed: no dev console");
         return;

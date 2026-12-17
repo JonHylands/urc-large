@@ -92,6 +92,21 @@ few ms. What mattered, measured on the board:
 - Still heavy, if it matters: the IMU page while yaw turns (~74 ms; ticks, marks and attitude
   disc), Servos while the pose changes (~46 ms), and the radar while turning (~53 ms).
 
+## Long packets (2026-12-16)
+
+Packets over ESP-NOW's 250 bytes, up to about 3.9 KB, are split into fragments
+(`~IINC:` + chunk) and joined again at the other end. Small packets are unchanged.
+- **The URC:** `components/comms/include/comms/fragment.h`, used by `Link`. It has a
+  desktop test in `components/comms/test/`.
+- **Elsewhere:** `peer/frag.py`, used by the robots' bridge (`peer/urc_peer`) and
+  `tools/robot_sim.py`. The GEEK bridge passes fragments through untouched; it answers
+  `K` after each `S` line, for flow control.
+- **Testing:** the dev console's `rx` splits long packets as a robot would, `rxskip N`
+  loses fragment N, and `tx ROBOT JSON` sends one.
+- **Tested:** long packets got through both ways on the GEEK, and the new urc_peer code
+  worked on the GEEK's MicroPython.
+- **To do on Roz:** copy the new bridge to its ESP32 (`peer/urc_peer/README.md`).
+
 ## The SENSORS protocol (Roz, between missions)
 
     URC -> Roz   {"type":"SENSORS-START"} / {"type":"SENSORS-STOP"}

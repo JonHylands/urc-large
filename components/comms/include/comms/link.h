@@ -1,5 +1,6 @@
 // ESP-NOW link to the robots, speaking the MicroPython URC's protocol: one
-// JSON object per packet.
+// JSON object per packet. Packets longer than ESP-NOW's 250 bytes (up to
+// about 3.9 KB) are split into fragments and rejoined (comms/fragment.h).
 //
 //   URC -> robot   {"type": "MISSION-STARTED", "mission_name": ...}
 //                  {"type": "MISSION-STATUS", "paused": bool}
@@ -36,6 +37,7 @@
 #include <vector>
 
 #include "cJSON.h"
+#include "comms/fragment.h"
 #include "esp_err.h"
 
 namespace comms {
@@ -98,6 +100,7 @@ private:
     int64_t last_rx_us_ = 0;
     int rssi_ = 0;
     uint32_t packets_ = 0;
+    frag::Joiner joiner_;  // rejoins this robot's long packets (Link::poll)
 };
 
 class Link {
@@ -127,7 +130,15 @@ public:
 
     // Development: queue `json` as if `robot` had sent it (devconsole "rx").
     // Safe from any task. Returns false if there's no such robot or no room.
-    bool inject(const std::string& robot, const char* json);
+    // A long one is split like a real one; `skip_part` (testing) loses a fragment.
+    bool inject(const std::string& robot, const char* json, int skip_part = -1);
+
+    // Long packets from robots dropped because a fragment went missing.
+    uint32_t fragments_dropped() const {
+        uint32_t n = 0;
+        for (auto& r : robots_) n += r->joiner_.drops();
+        return n;
+    }
 
     uint32_t dropped() const { return dropped_; }
     uint32_t tx_ok() const { return tx_ok_; }      // sends the peer acked
@@ -145,6 +156,7 @@ private:
     int next_listener_ = 1;
     uint32_t dropped_ = 0;
     uint32_t tx_ok_ = 0, tx_fail_ = 0;
+    uint8_t tx_id_ = 0;  // id of the next long packet sent
 };
 
 }  // namespace comms

@@ -14,7 +14,11 @@
 #                           until then sends are broadcast)
 #           S <json>        send a packet to the URC. Keep lines under ~250 bytes:
 #                           MicroPython's USB input buffer drops anything beyond that.
+#                           Longer packets are sent as fragments (peer/frag.py), one
+#                           per S line; the bridge passes them through, and passes
+#                           the URC's fragments back the same way (R lines).
 #       bridge -> desktop
+#           K                    an S line was handled (sent, or failed): ready for the next
 #           R <mac hex> <json>   packet received over ESP-NOW
 #           # <text>             status, for humans
 #
@@ -26,7 +30,7 @@ import binascii
 import network
 import espnow
 
-VERSION = 3
+VERSION = 4
 CHANNEL = 1
 BROADCAST = b'\xff' * 6
 # While the bridge sends nothing (a robot that only talks while running, like
@@ -51,6 +55,9 @@ except (AttributeError, ValueError):
     pass
 
 e = espnow.ESPNow()
+# The default receive buffer (526 bytes) holds only two packets: a burst of
+# fragments from the URC overflows it while the LCD is being drawn.
+e.config(rxbuf=8192)
 e.active(True)
 e.add_peer(BROADCAST)
 
@@ -138,6 +145,7 @@ def handle_line(line):
             last_tx = packet
         except OSError as err:
             print('# send failed', repr(err))
+        print('K')  # flow control: the desktop sends its next line after this
     else:
         print('# unknown command', repr(line[:20]))
 
@@ -177,7 +185,7 @@ draw(True)
 
 while True:
     if poll.poll(0):
-        line = sys.stdin.readline().strip()
+        line = sys.stdin.readline().rstrip('\r\n')  # not strip(): a fragment may end in a space
         try:
             handle_line(line)
         except Exception as err:     # a garbled line must not stop the bridge

@@ -13,13 +13,15 @@
 #include "esp_wifi.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
+#include "freertos/task.h"
 
 namespace comms {
 
 namespace {
 
 constexpr const char* TAG = "link";
-constexpr int kQueueDepth = 16;
+// Room for a 16-fragment message plus the telemetry around it.
+constexpr int kQueueDepth = 32;
 
 struct RxPacket {
     Mac mac;
@@ -133,7 +135,8 @@ bool Robot::send(const cJSON* packet) {
     char* text = cJSON_PrintUnformatted(packet);
     if (!text) return false;
     const bool ok = Link::get().send_raw(mac_, text);
-    ESP_LOGI(TAG, "-> %s %s%s", name_.c_str(), text, ok ? "" : "  (FAILED)");
+    ESP_LOGI(TAG, "-> %s %.200s%s (%u bytes)%s", name_.c_str(), text, std::strlen(text) > 200 ? "..." : "",
+             unsigned(std::strlen(text)), ok ? "" : "  (FAILED)");
     cJSON_free(text);
     return ok;
 }
@@ -269,14 +272,27 @@ Robot* Link::find(const std::string& name) {
 
 bool Link::send_raw(const Mac& mac, const char* json) {
     if (!started_) return false;
-    const size_t len = std::strlen(json);
-    if (len > ESP_NOW_MAX_DATA_LEN) {
-        ESP_LOGW(TAG, "packet too long (%u bytes)", unsigned(len));
+    const std::vector<std::string> parts = frag::split(json, tx_id_);
+    if (parts.empty()) {
+        ESP_LOGW(TAG, "packet too long (%u bytes, at most %u)", unsigned(std::strlen(json)),
+                 unsigned(frag::kMaxMessage));
         return false;
     }
-    const esp_err_t err = esp_now_send(mac.data(), reinterpret_cast<const uint8_t*>(json), len);
-    if (err != ESP_OK) ESP_LOGW(TAG, "esp_now_send: %s", esp_err_to_name(err));
-    return err == ESP_OK;
+    if (parts.size() > 1) ++tx_id_;
+    for (const std::string& part : parts) {
+        // A burst of fragments can fill ESP-NOW's send buffers: wait a little.
+        esp_err_t err;
+        for (int tries = 0;; ++tries) {
+            err = esp_now_send(mac.data(), reinterpret_cast<const uint8_t*>(part.data()), part.size());
+            if (err != ESP_ERR_ESPNOW_NO_MEM || tries == 20) break;
+            vTaskDelay(pdMS_TO_TICKS(2));
+        }
+        if (err != ESP_OK) {
+            ESP_LOGW(TAG, "esp_now_send: %s", esp_err_to_name(err));
+            return false;
+        }
+    }
+    return true;
 }
 
 void Link::poll() {
@@ -288,46 +304,66 @@ void Link::poll() {
         tx_ok_ = s_tx_ok;
         tx_fail_ = s_tx_fail;
     }
+    const int64_t now = esp_timer_get_time();
     RxPacket p;
+    std::string msg;
     while (xQueueReceive(s_rx, &p, 0) == pdTRUE) {
-        if (p.data[0] != '{') continue;  // keep-alives and other non-JSON (see peer/geek_bridge.py)
-        cJSON* packet = cJSON_ParseWithLength(p.data, p.len);
+        Robot* r = nullptr;
+        for (auto& each : robots_) {
+            if (each->mac() == p.mac) r = each.get();
+        }
+        if (!r) {
+            ESP_LOGD(TAG, "<- unknown %s: %.60s", to_string(p.mac).c_str(), p.data);
+            continue;
+        }
+        const uint32_t drops = r->joiner_.drops();
+        const bool whole = r->joiner_.feed(p.data, size_t(p.len), now, msg);
+        if (r->joiner_.drops() != drops) ESP_LOGW(TAG, "<- %s: incomplete long packet dropped", r->name().c_str());
+        if (!whole || msg.empty() || msg[0] != '{') continue;  // keep-alives etc. (see peer/geek_bridge.py)
+        if (msg.size() > frag::kPacket) ESP_LOGI(TAG, "<- %s: long packet, %u bytes", r->name().c_str(), unsigned(msg.size()));
+        cJSON* packet = cJSON_ParseWithLength(msg.data(), msg.size());
         if (!packet || !cJSON_IsObject(packet)) {
-            ESP_LOGW(TAG, "<- %s: not a JSON object: %.40s", to_string(p.mac).c_str(), p.data);
+            ESP_LOGW(TAG, "<- %s: not a JSON object: %.40s", r->name().c_str(), msg.c_str());
             cJSON_Delete(packet);
             continue;
         }
-        bool known = false;
-        for (auto& r : robots_) {
-            if (r->mac() != p.mac) continue;
-            known = true;
-            if (!r->online(5000)) {
-                ESP_LOGI(TAG, "<- %s %s (%d dBm)", r->name().c_str(), r->packets() ? "back" : "first packet",
-                         p.rssi);
-            }
-            r->apply(packet, p.rssi);
-            for (auto& [id, fn] : listeners_) fn(*r, packet);
+        if (!r->online(5000)) {
+            ESP_LOGI(TAG, "<- %s %s (%d dBm)", r->name().c_str(), r->packets() ? "back" : "first packet", p.rssi);
         }
-        if (!known) ESP_LOGD(TAG, "<- unknown %s: %.60s", to_string(p.mac).c_str(), p.data);
+        r->apply(packet, p.rssi);
+        for (auto& [id, fn] : listeners_) fn(*r, packet);
         cJSON_Delete(packet);
+    }
+    for (auto& each : robots_) {
+        const uint32_t drops = each->joiner_.drops();
+        each->joiner_.expire(now);
+        if (each->joiner_.drops() != drops) ESP_LOGW(TAG, "<- %s: long packet timed out", each->name().c_str());
     }
 }
 
-bool Link::inject(const std::string& robot, const char* json) {
+bool Link::inject(const std::string& robot, const char* json, int skip_part) {
     if (!s_rx) return false;
     const Robot* r = nullptr;
     for (auto& each : robots_) {
         if (each->name() == robot) r = each.get();
     }
-    const size_t len = std::strlen(json);
-    if (!r || len == 0 || len > ESP_NOW_MAX_DATA_LEN) return false;
-    RxPacket p;
-    p.mac = r->mac();
-    p.rssi = -50;
-    p.len = int(len);
-    std::memcpy(p.data, json, len);
-    p.data[len] = '\0';
-    return xQueueSend(s_rx, &p, 0) == pdTRUE;
+    if (!r || !*json) return false;
+    // Long ones are split, as a robot would send them, so this tests joining.
+    static uint8_t id = 0;
+    const std::vector<std::string> parts = frag::split(json, id++);
+    if (parts.empty() || uxQueueSpacesAvailable(s_rx) < parts.size()) return false;
+    for (size_t i = 0; i < parts.size(); ++i) {
+        if (int(i) == skip_part) continue;
+        const std::string& part = parts[i];
+        RxPacket p;
+        p.mac = r->mac();
+        p.rssi = -50;
+        p.len = int(part.size());
+        std::memcpy(p.data, part.data(), part.size());
+        p.data[part.size()] = '\0';
+        if (xQueueSend(s_rx, &p, 0) != pdTRUE) return false;
+    }
+    return true;
 }
 
 int Link::subscribe(Listener fn) {
