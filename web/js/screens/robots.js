@@ -12,6 +12,7 @@ import { makeCardChain, radar, servoRing, power, response, gauge, linkStatus, ho
 import { MissionMenu } from './missions.js';
 import { makeRozSensors, makeRozServos } from './roz_sensors.js';
 import { makeRozPower } from './roz_power.js';
+import { controlGate, watchControlRequests } from './control.js';
 
 const BADGE = 260;
 
@@ -67,6 +68,11 @@ export function buildRobotChain() {
   const crawlerMissions = new MissionMenu(crawler, orange, 'telemetry');
   const penduMissions = new MissionMenu(pendu, purple, 'telemetry');
   const rozMissions = new MissionMenu(roz, blue, 'roz-nav');
+  // Roz keeps one URC in control (control.js): say hello, and gate its menu.
+  roz.saysHello = true;
+  watchControlRequests(roz, blue);
+  const rozMissionItem = rozMissions.item();
+  rozMissionItem.action = controlGate(roz, blue, rozMissionItem.action);
   const nav = Navigator.get();
 
   const chain = new WindowChain('robots', [
@@ -77,11 +83,11 @@ export function buildRobotChain() {
       [penduMissions.item(), todo('SENSORS', radar(pendu), linkStatus(pendu)), todo('PID', response())],
       () => penduMissions.opened()),
     new RobotWindow('ROZ', images.photos.ROZ, blue, [
-      rozMissions.item(),
-      { label: 'SENSORS', action: () => nav.push(makeRozSensors(roz)),
+      rozMissionItem,
+      { label: 'SENSORS', action: controlGate(roz, blue, () => nav.push(makeRozSensors(roz))),
         preview: radar(roz, images.rozTopdown, topdown.anchorX, topdown.anchorY), status: linkStatus(roz) },
-      { label: 'SERVOS', action: () => nav.push(makeRozServos(roz)), preview: servoRing(roz, 16), status: hottestStatus(roz) },
-      { label: 'POWER', action: () => nav.push(makeRozPower(roz)), preview: power(), status: linkStatus(roz) },
+      { label: 'SERVOS', action: controlGate(roz, blue, () => nav.push(makeRozServos(roz))), preview: servoRing(roz, 16), status: hottestStatus(roz) },
+      { label: 'POWER', action: controlGate(roz, blue, () => nav.push(makeRozPower(roz))), preview: power(), status: linkStatus(roz) },
     ], () => rozMissions.opened()),
     new RobotWindow('TTROBOT', images.photos.TTROBOT, green, []),
   ]);

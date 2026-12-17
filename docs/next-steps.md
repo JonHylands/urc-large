@@ -205,5 +205,15 @@ buffer) should be fine.
   Checked on the URC with injected packets and on the web URC with the simulator; not yet with
   real servos. `tools/robot_sim.py` now has per-servo torque, honours `servos_ms`, and sends
   positions and loads, moving one relaxed part at a time by hand.
+- **One URC controls Roz** (Jon, 2026-12-17). The first URC heard has control and keeps it
+  between missions. Another asks (TAKE CONTROL) and the controller gets ALLOW / NO; a
+  controller silent for 10 s loses it to the next URC heard. A handover during a mission ends
+  the mission. Roz's menu cards are gated (`ui/control_overlay.*`, `web/js/screens/control.js`),
+  and SENSORS / SERVOS / POWER go back to the menu, saying why, if control goes elsewhere or a
+  mission is running. The rules live in Roz's `python/roz/control.py`. The bridge tags packets
+  with the sender's MAC and addresses replies (`peer/urc_peer`), and `web/urc_web.py` does the
+  same per page. Tested on the URC with injected packets and on the web URC against the sim
+  (`tools/robot_sim.py` has the same rules), with curl as the second URC. **Roz's bridge still
+  runs the old files: install peer/urc_peer on it before trying this on the robot.**
 - Directions (Jon, 2026-12-17): an AX-12 seen from the horn side turns clockwise as its position
   rises. On Roz, a higher Head Pitch tips the nose down.

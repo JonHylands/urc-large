@@ -12,6 +12,7 @@
 #include "storage.h"
 #include "ui/images.h"
 #include "ui/images/roz_topdown.h"
+#include "ui/control_overlay.h"
 #include "ui/screens/card_previews.h"
 #include "ui/screens/mission_menu.h"
 #include "ui/screens/roz_sensors.h"
@@ -97,6 +98,11 @@ ui::ChainPtr build_chain(board::Board& b) {
     auto crawler_missions = missions(b, crawler, orange, "telemetry");
     auto pendu_missions = missions(b, pendu, purple, "telemetry");
     auto roz_missions = missions(b, roz, blue, "roz-nav");
+    // Roz keeps one URC in control (ui/control_overlay.h): say hello, and gate its menu.
+    roz.set_says_hello(true);
+    ui::watch_control_requests(roz, blue);
+    ui::MenuItem roz_mission_item = roz_missions->item();
+    roz_mission_item.action = ui::control_gate(roz, blue, roz_mission_item.action);
     return std::make_shared<ui::WindowChain>(
         "robots",
         std::vector<ui::WindowPtr>{
@@ -115,13 +121,13 @@ ui::ChainPtr build_chain(board::Board& b) {
             std::make_shared<RobotWindow>(
                 "ROZ", &ui::images::roz(), blue,
                 std::vector<ui::MenuItem>{
-                    roz_missions->item(),
-                    ui::MenuItem{"SENSORS", [&b, &roz] { ui::Navigator::get().push(ui::make_roz_sensors(b, roz)); },
+                    roz_mission_item,
+                    ui::MenuItem{"SENSORS", ui::control_gate(roz, blue, [&b, &roz] { ui::Navigator::get().push(ui::make_roz_sensors(b, roz)); }),
                                  cards::radar(roz, &roz_topdown, roz_topdown_geom::kAnchorX, roz_topdown_geom::kAnchorY),
                                  cards::link_status(roz), ""},
-                    ui::MenuItem{"SERVOS", [&b, &roz] { ui::Navigator::get().push(ui::make_roz_servos(b, roz)); },
+                    ui::MenuItem{"SERVOS", ui::control_gate(roz, blue, [&b, &roz] { ui::Navigator::get().push(ui::make_roz_servos(b, roz)); }),
                                  cards::servo_ring(roz, 16), cards::hottest_status(roz), ""},
-                    ui::MenuItem{"POWER", [&b, &roz] { ui::Navigator::get().push(ui::make_roz_power(b, roz)); },
+                    ui::MenuItem{"POWER", ui::control_gate(roz, blue, [&b, &roz] { ui::Navigator::get().push(ui::make_roz_power(b, roz)); }),
                                  cards::power(), cards::link_status(roz), ""}},
                 [roz_missions] { roz_missions->opened(); }),
             std::make_shared<RobotWindow>("TTROBOT", &ui::images::ttrobot(), green, std::vector<ui::MenuItem>{}),

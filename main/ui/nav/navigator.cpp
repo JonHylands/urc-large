@@ -130,6 +130,19 @@ void Navigator::pop() {
     retire(std::move(popped));
 }
 
+void Navigator::pop_to(size_t depth) {
+    depth = std::max<size_t>(depth, 1);
+    if (stack_.size() <= depth) return;
+    Window* old = current();
+    std::vector<ChainPtr> popped;
+    while (stack_.size() > depth) {
+        popped.push_back(stack_.back());
+        stack_.pop_back();
+    }
+    show(old, Transition::Pop);
+    for (ChainPtr& c : popped) retire(std::move(c));
+}
+
 void Navigator::next() {
     WindowChain* c = current_chain();
     if (!c || !c->scrollable()) return;

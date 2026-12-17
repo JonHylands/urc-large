@@ -1,5 +1,7 @@
 #include "ui/screens/roz_sensors.h"
 
+#include "ui/control_overlay.h"
+
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -46,7 +48,7 @@ bool get_numbers(const cJSON* obj, const char* key, float* out, int n) {
 // ---------------------------------------------------------------------------
 
 SensorSession::SensorSession(board::Board& b, comms::Robot& robot, uint32_t servos_ms)
-    : board_(b), robot_(robot), servos_ms_(servos_ms) {
+    : board_(b), robot_(robot), servos_ms_(servos_ms), menu_depth_(Navigator::get().depth()) {
     listener_ = comms::Link::get().subscribe([this](comms::Robot& r, const cJSON* packet) {
         if (&r == &robot_) on_packet(packet);
     });
@@ -67,7 +69,8 @@ SensorSession::~SensorSession() {
 }
 
 void SensorSession::keep_alive() {
-    if (!fresh()) send_start();
+    if (!leaving_ && leave_if_not_ours(robot_, menu_depth_, palette().title)) leaving_ = true;
+    if (!leaving_ && !fresh()) send_start();
 }
 
 void SensorSession::send_start() {
@@ -85,6 +88,10 @@ void SensorSession::on_packet(const cJSON* packet) {
     const cJSON* type = cJSON_GetObjectItemCaseSensitive(packet, "type");
     if (!cJSON_IsString(type)) return;
     const std::string kind = type->valuestring;
+    if ((kind == "control" || kind == "busy") && !leaving_) {
+        leaving_ = leave_if_not_ours(robot_, menu_depth_, palette().title);
+        return;
+    }
     if (kind == "sensors") {
         float v[7];
         if (get_numbers(packet, "rng", v, 5)) {

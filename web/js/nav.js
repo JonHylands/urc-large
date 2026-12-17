@@ -131,7 +131,8 @@ export class Window {
     h.onRelease?.();
     this.invalidate();
     if (h === this.overlay) {
-      this.closeOverlay();
+      // An overlay with buttons handles its own taps (tap(pt) returns true to close).
+      if (!h.tap || h.tap(pt)) this.closeOverlay();
     } else {
       h.onTap?.(pt);
     }
@@ -152,6 +153,7 @@ export class Window {
 
   closeOverlay() {
     if (!this.overlay) return;
+    this.overlay.onClose?.();
     this.overlay = null;
     Navigator.get().setModal(false);
     this.invalidate();
@@ -256,6 +258,15 @@ export class Navigator {
     if (this.stack.length <= 1) return;
     const old = this.current();
     this.stack.pop();
+    this.show(old, Transition.Pop);
+  }
+
+  // Pop levels until `depth` are left, in one transition.
+  popTo(depth) {
+    depth = Math.max(depth, 1);
+    if (this.stack.length <= depth) return;
+    const old = this.current();
+    this.stack.length = depth;
     this.show(old, Transition.Pop);
   }
 

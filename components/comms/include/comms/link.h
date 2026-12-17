@@ -35,6 +35,16 @@
 //   URC -> robot   {"type": "SHUTDOWN"}   end any mission, torque off, halt the Pi
 //   robot -> URC   {"type": "shutdown", "s": 20}   halting: safe to cut power in s seconds
 //
+// Which URC controls Roz (Roz's python/roz/control.py, ui/control_overlay.h):
+//   URC -> robot   {"type": "HELLO", "name": "URC ba:74"}   every 2 s (set_says_hello)
+//                  {"type": "CONTROL-REQUEST", "name": ...}  ask the controller for control
+//                  {"type": "CONTROL-ANSWER", "for": id, "allow": true}   the controller's answer
+//   robot -> URC   {"to": id, "type": "control", "you": bool, "by": name}  (+ "asking"/"denied")
+//                  {"to": id, "type": "control-request", "urc": id, "name": name}
+//                  {"type": "busy", "mission": name}   SENSORS-START refused: a mission is running
+//   Roz's bridge adds "urc" (the sender's MAC) to each packet it passes on, and sends a
+//   packet that starts {"to":"<mac>", only to that URC (peer/urc_peer).
+//
 // Packets arrive in the WiFi task and are queued; poll() (run from an LVGL
 // timer) applies them, so everything else here is used from the LVGL task.
 #pragma once
@@ -93,8 +103,34 @@ public:
     // Time since the last packet from this robot, in ms; < 0 if never heard.
     int64_t ms_since_heard() const;
     bool online(int64_t within_ms = 1500) const;
+    // Whether the robot is running a mission, as far as the URC can tell: it
+    // sent telemetry in the last 2 s (robots send it only while running), or
+    // answered "busy" in the last 15 s and has sent no sensors since. The
+    // SENSORS, SERVOS and POWER screens are only for between missions.
+    bool in_mission() const;
+    const std::string& busy_mission() const { return busy_mission_; }
+    void clear_busy() { busy_us_ = 0; }
     int rssi() const { return rssi_; }
     uint32_t packets() const { return packets_; }
+
+    // Which URC controls the robot (Roz: python/roz/control.py). A robot that
+    // says hello (set_says_hello) gets {"type": "HELLO", "name": "URC ba:74"}
+    // every 2 s, and answers with who has control. Unknown: it hasn't said
+    // (an older robot, or not heard yet): act as if this URC has control.
+    enum class Control { Unknown, Mine, Other };
+    void set_says_hello(bool on) { says_hello_ = on; }
+    bool says_hello() const { return says_hello_; }
+    Control control() const;
+    const std::string& controller_name() const { return control_by_; }
+    // Asking for control: true while the controller has the question; the
+    // count goes up each time the controller says no.
+    bool control_asked() const { return control_asking_; }
+    uint32_t control_refusals() const { return control_denied_; }
+    void request_control();
+    // Another URC asking us for control: its count goes up with each request.
+    uint32_t control_requests() const { return request_seq_; }
+    const std::string& requester_name() const { return request_name_; }
+    void answer_control(bool allow);
 
     // What the robot says it can do (comms/missions.h), and its requests.
     const MissionCatalog& missions() const { return missions_; }
@@ -117,6 +153,17 @@ private:
     Mac mac_;
     Telemetry t_;
     int64_t last_rx_us_ = 0;
+    bool says_hello_ = false;
+    int64_t hello_us_ = 0;      // the last HELLO sent
+    int64_t control_us_ = 0;    // the last "control" packet
+    bool control_mine_ = false, control_asking_ = false;
+    uint32_t control_denied_ = 0;
+    std::string control_by_;
+    uint32_t request_seq_ = 0;
+    std::string request_urc_, request_name_;
+    int64_t telemetry_us_ = 0;  // the last untyped (telemetry) packet
+    int64_t busy_us_ = 0;       // the last "busy" answer
+    std::string busy_mission_;
     int rssi_ = 0;
     uint32_t packets_ = 0;
     frag::Joiner joiner_;  // rejoins this robot's long packets (Link::poll)
@@ -168,6 +215,7 @@ public:
 private:
     Link() = default;
     bool send_raw(const Mac& mac, const char* json);
+    std::string own_name() const;  // "URC ba:74", for HELLO
     friend class Robot;
 
     bool started_ = false;

@@ -10,6 +10,7 @@ import { palette } from '../theme.js';
 import { Link } from '../link.js';
 import * as backdrop from '../backdrop.js';
 import { ROZ } from './roz_draw.js';
+import { leaveIfNotOurs } from './control.js';
 
 export const REFRESH_MS = 100; // sensors come at 10 Hz
 const FRESH_MS = 1500;
@@ -64,9 +65,22 @@ export class SensorSession {
     this.flowTotal = 0;
     this.stopped = false;
 
-    this.listener = Link.get().subscribe((r, p) => { if (r === robot) this.onPacket(p); });
+    // Where Roz's menu is: back there if another URC takes control or a mission starts.
+    this.menuDepth = Navigator.get().stack.length;
+    this.leaving = false;
+    this.listener = Link.get().subscribe((r, p) => {
+      if (r !== robot) return;
+      if ((p.type === 'control' || p.type === 'busy') && !this.leaving) {
+        this.leaving = leaveIfNotOurs(robot, this.menuDepth, palette.title);
+        return;
+      }
+      this.onPacket(p);
+    });
     this.sendStart();
-    this.keepAlive = setInterval(() => { if (!this.fresh()) this.sendStart(); }, RESTART_MS);
+    this.keepAlive = setInterval(() => {
+      if (!this.leaving) this.leaving = leaveIfNotOurs(robot, this.menuDepth, palette.title);
+      if (!this.leaving && !this.fresh()) this.sendStart();
+    }, RESTART_MS);
     // Stop once none of this session's chains is on the stack (the URC frees
     // the session when its last page goes).
     this.watch = setInterval(() => this.check(), 250);

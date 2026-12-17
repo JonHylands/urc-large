@@ -160,6 +160,41 @@ export class Robot {
     this.packets = 0;
     this.missions = new MissionCatalog();
     this.calib = new CalibStatus();
+    // Which URC controls the robot (main/ui/control_overlay.h, Roz's control.py).
+    this.saysHello = false;
+    this.controlAt = 0;
+    this.controlMine = false;
+    this.controllerName = '';
+    this.controlAsked = false;
+    this.controlRefusals = 0;
+    this.controlRequests = 0;
+    this.requesterName = '';
+    this.requestUrc = '';
+    this.telemetryAt = 0;
+    this.busyAt = 0;
+    this.busyMission = '';
+  }
+
+  // 'unknown' (not said lately: act as if this URC has control), 'mine' or 'other'.
+  control() {
+    if (!this.controlAt || performance.now() - this.controlAt > 6000) return 'unknown';
+    return this.controlMine ? 'mine' : 'other';
+  }
+
+  // Running a mission, as far as we can tell: telemetry in the last 2 s, or "busy" lately.
+  inMission() {
+    const now = performance.now();
+    return (this.telemetryAt && now - this.telemetryAt < 2000) || (this.busyAt && now - this.busyAt < 15000);
+  }
+
+  requestControl() {
+    if (this.sendType('CONTROL-REQUEST', { name: this.link.ownName })) this.controlAsked = true;
+  }
+
+  answerControl(allow) {
+    if (!this.requestUrc) return;
+    this.sendType('CONTROL-ANSWER', { for: this.requestUrc, allow });
+    this.requestUrc = '';
   }
 
   get telemetry() { return this.t; }
@@ -178,7 +213,10 @@ export class Robot {
     return this.link.send(packet);
   }
 
-  sendType(type, extra = {}) { return this.send({ type, ...extra }); }
+  sendType(type, extra = {}) {
+    if (type === 'MISSION-ENDED') this.telemetryAt = this.busyAt = 0;
+    return this.send({ type, ...extra });
+  }
 
   requestCategories() {
     if (this.sendType('MISSION-CATEGORIES')) this.missions.asked(performance.now());
@@ -191,8 +229,29 @@ export class Robot {
   apply(p) {
     this.lastRx = performance.now();
     this.packets++;
+    if (typeof p.type !== 'string') this.telemetryAt = this.lastRx;
     if (typeof p.type === 'string') {
       if (this.missions.apply(p)) return;
+      if (p.type === 'busy') {
+        this.busyAt = this.lastRx;
+        this.busyMission = typeof p.mission === 'string' ? p.mission : '';
+        return;
+      }
+      if (p.type === 'sensors') this.busyAt = 0;
+      if (p.type === 'control') {
+        this.controlAt = this.lastRx;
+        this.controlMine = !!p.you;
+        if (typeof p.by === 'string') this.controllerName = p.by;
+        if (p.denied) this.controlRefusals++;
+        this.controlAsked = !!p.asking || (this.controlAsked && !p.you && !p.denied);
+        return;
+      }
+      if (p.type === 'control-request') {
+        this.requestUrc = typeof p.urc === 'string' ? p.urc : '';
+        this.requesterName = (typeof p.name === 'string' && p.name) || this.requestUrc;
+        if (this.requestUrc) this.controlRequests++;
+        return;
+      }
       if (p.type === 'calib') {
         const c = this.calib;
         c.active = true;
@@ -230,10 +289,17 @@ export class Link {
     this.outbox = [];
     this.sending = false;
     this.onState = null;   // called when connected/robotName change
+    // This page's id: the server tags our packets with it, and Roz sends us ours.
+    this.pageId = Math.random().toString(36).slice(2, 10);
+    this.ownName = 'web URC ' + this.pageId.slice(0, 4);
     setInterval(() => {
       const now = performance.now();
       for (const r of this.robots) r.missions.expire(now);
     }, 200);
+    // HELLO every 2 s to robots that want it: keeps control, and asks who has it.
+    setInterval(() => {
+      for (const r of this.robots) if (r.saysHello && r.configured() && this.connected) r.sendType('HELLO', { name: this.ownName });
+    }, 2000);
   }
 
   addRobot(name) {
@@ -252,7 +318,7 @@ export class Link {
 
   open() {
     if (this.source) this.source.close();
-    const src = new EventSource(this.base + '/urc/events');
+    const src = new EventSource(this.base + '/urc/events?urc=' + this.pageId);
     this.source = src;
     src.addEventListener('hello', (e) => {
       let hello = {};
@@ -308,7 +374,7 @@ export class Link {
       const item = this.outbox[0];
       let ok = false;
       try {
-        const res = await fetch(this.base + '/urc/send', {
+        const res = await fetch(this.base + '/urc/send?urc=' + this.pageId, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(item.packet),
@@ -318,7 +384,7 @@ export class Link {
       if (ok) {
         this.tx++;
         this.outbox.shift();
-        if (item.packet.type) console.log(`sent ${item.packet.type}${performance.now() - item.at > 1000 ? ` (after ${((performance.now() - item.at) / 1000).toFixed(1)} s)` : ''}`);
+        if (item.packet.type && item.packet.type !== 'HELLO') console.log(`sent ${item.packet.type}${performance.now() - item.at > 1000 ? ` (after ${((performance.now() - item.at) / 1000).toFixed(1)} s)` : ''}`);
       } else if (performance.now() - item.at > SEND_RETRY_MS) {
         this.txFailed++;
         this.outbox.shift();

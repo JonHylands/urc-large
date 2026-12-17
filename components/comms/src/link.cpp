@@ -130,6 +130,33 @@ bool Robot::online(int64_t within_ms) const {
     return ms >= 0 && ms <= within_ms;
 }
 
+bool Robot::in_mission() const {
+    const int64_t now = esp_timer_get_time();
+    if (telemetry_us_ && now - telemetry_us_ < 2'000'000) return true;
+    return busy_us_ && now - busy_us_ < 15'000'000;
+}
+
+Robot::Control Robot::control() const {
+    // Not heard for 6 s: the answer is stale (a robot that stopped, or never says).
+    if (!control_us_ || esp_timer_get_time() - control_us_ > 6'000'000) return Control::Unknown;
+    return control_mine_ ? Control::Mine : Control::Other;
+}
+
+void Robot::request_control() {
+    cJSON* extra = cJSON_CreateObject();
+    cJSON_AddStringToObject(extra, "name", Link::get().own_name().c_str());
+    if (send_type("CONTROL-REQUEST", extra)) control_asking_ = true;
+}
+
+void Robot::answer_control(bool allow) {
+    if (request_urc_.empty()) return;
+    cJSON* extra = cJSON_CreateObject();
+    cJSON_AddStringToObject(extra, "for", request_urc_.c_str());
+    cJSON_AddBoolToObject(extra, "allow", allow);
+    send_type("CONTROL-ANSWER", extra);
+    request_urc_.clear();
+}
+
 bool Robot::send(const cJSON* packet) {
     if (!configured()) return false;
     char* text = cJSON_PrintUnformatted(packet);
@@ -142,6 +169,8 @@ bool Robot::send(const cJSON* packet) {
 }
 
 bool Robot::send_type(const char* type, cJSON* extra) {
+    // Ending a mission: its last telemetry no longer means one is running.
+    if (std::strcmp(type, "MISSION-ENDED") == 0) telemetry_us_ = busy_us_ = 0;
     // "type" first, as the old URC sent it, then any extra fields (moved over).
     cJSON* obj = cJSON_CreateObject();
     cJSON_AddStringToObject(obj, "type", type);
@@ -173,6 +202,32 @@ void Robot::apply(const cJSON* p, int rssi) {
     ++packets_;
     if (const cJSON* type = cJSON_GetObjectItemCaseSensitive(p, "type"); cJSON_IsString(type)) {
         if (missions_.apply(p, type->valuestring)) return;
+        if (std::strcmp(type->valuestring, "busy") == 0) {
+            busy_us_ = esp_timer_get_time();
+            busy_mission_.clear();
+            get_string(p, "mission", busy_mission_);
+            return;
+        }
+        if (std::strcmp(type->valuestring, "sensors") == 0) busy_us_ = 0;  // serving the screens again
+        if (std::strcmp(type->valuestring, "control") == 0) {
+            control_us_ = esp_timer_get_time();
+            const cJSON* you = cJSON_GetObjectItemCaseSensitive(p, "you");
+            control_mine_ = cJSON_IsTrue(you);
+            get_string(p, "by", control_by_);
+            const bool asking = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(p, "asking"));
+            if (cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(p, "denied"))) ++control_denied_;
+            control_asking_ = asking || (control_asking_ && !control_mine_ && !cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(p, "denied")));
+            return;
+        }
+        if (std::strcmp(type->valuestring, "control-request") == 0) {
+            request_urc_.clear();
+            request_name_.clear();
+            get_string(p, "urc", request_urc_);
+            get_string(p, "name", request_name_);
+            if (request_name_.empty()) request_name_ = request_urc_;
+            if (!request_urc_.empty()) ++request_seq_;
+            return;
+        }
         if (std::strcmp(type->valuestring, "calib") == 0) {
             calib_.active = true;
             ++calib_.seq;
@@ -185,6 +240,7 @@ void Robot::apply(const cJSON* p, int rssi) {
             return;
         }
     }
+    if (!cJSON_IsString(cJSON_GetObjectItemCaseSensitive(p, "type"))) telemetry_us_ = esp_timer_get_time();
     t_.has_volts |= get_number(p, "rv", t_.volts);
     t_.has_heading |= get_number(p, "heading", t_.heading);
     t_.has_pos |= get_point(p, "pos", t_.x, t_.y);
@@ -319,8 +375,25 @@ bool Link::send_raw(const Mac& mac, const char* json) {
     return true;
 }
 
+std::string Link::own_name() const {
+    char buf[16];
+    std::snprintf(buf, sizeof(buf), "URC %02x:%02x", own_mac_[4], own_mac_[5]);
+    return buf;
+}
+
 void Link::poll() {
     if (!s_rx) return;
+    {
+        // HELLO every 2 s to robots that want it: keeps control, and asks who has it.
+        const int64_t t = esp_timer_get_time();
+        for (auto& r : robots_) {
+            if (!r->says_hello_ || !r->configured() || t - r->hello_us_ < 2'000'000) continue;
+            r->hello_us_ = t;
+            char json[64];
+            std::snprintf(json, sizeof(json), "{\"type\":\"HELLO\",\"name\":\"%s\"}", own_name().c_str());
+            send_raw(r->mac(), json);
+        }
+    }
     dropped_ = s_dropped;
     if (s_tx_ok != tx_ok_ || s_tx_fail != tx_fail_) {
         if (s_tx_fail != tx_fail_) ESP_LOGW(TAG, "send not acked (%u ok, %u failed)", unsigned(s_tx_ok), unsigned(s_tx_fail));

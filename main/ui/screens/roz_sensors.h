@@ -90,6 +90,8 @@ private:
     comms::Robot& robot_;
     int listener_ = 0;
     uint32_t servos_ms_ = 0;
+    size_t menu_depth_ = 0;  // where Roz's menu is: back there if control or a mission takes over
+    bool leaving_ = false;
     lv_timer_t* timer_ = nullptr;
     RozSensors s_;
     RozServos servos_;

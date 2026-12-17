@@ -13,6 +13,13 @@ Its old files were a newer version than `../urc/urc_peer`: they learned which UR
 answer from the first packet. This version starts with URC-LARGE's MAC, then follows
 whichever URC last sent a real packet. Keep-alives (the GEEK's `~`) don't count.
 
+Since 2026-12-17 it tells the robot which URC sent each packet: it adds `"urc"`, the
+sender's MAC (`"28:84:85:87:ba:74"`). A robot's packet that starts `{"to":"<mac>",`
+goes to that URC only; one with `"to":"web-..."` is for a web URC and isn't sent.
+Anything else goes to the URC heard last, as before. This is how Roz keeps one URC in
+control (Roz's `python/roz/control.py`). Each URC has its own fragment joiner.
+**Not yet installed on Roz's bridge.**
+
 Ctrl-C now stops it at the REPL. The old `main.py` reset on any exception, Ctrl-C
 included, which left no way in over USB. That's why the 2026-12-16 update went in
 through the ROM bootloader (BOOT held, then RESET), with the filesystem image edited

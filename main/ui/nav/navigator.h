@@ -63,6 +63,7 @@ public:
     void push(WindowPtr window);   // as a 1-window chain
     void push(ChainPtr chain);     // a chain can be pushed again later; it keeps its position
     void pop();                    // no-op on the bottom level
+    void pop_to(size_t depth);     // pop levels until `depth` are left, in one transition
     void next();
     void previous();
 

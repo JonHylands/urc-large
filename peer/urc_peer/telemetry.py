@@ -30,16 +30,21 @@ class Telemetry:
 
         self.telemetry_callback = None
         self.splitter = frag.Splitter()
-        self.joiner = frag.Joiner()
+        self.joiners = {}   # one per URC: fragments from two URCs can interleave
+        self.peers = {self.peer_mac}
 
     def register_telemetry_callback(self, callback):
         self.telemetry_callback = callback
 
-    # Packets are JSON strings; long ones arrive as fragments.
-    def process_packet(self, packet_bytes):
-        drops = self.joiner.drops
-        whole = self.joiner.feed(packet_bytes)
-        if self.joiner.drops != drops:
+    # Packets are JSON strings; long ones arrive as fragments. The callback
+    # gets the packet and the MAC of the URC that sent it.
+    def process_packet(self, packet_bytes, mac):
+        joiner = self.joiners.get(mac)
+        if joiner is None:
+            joiner = self.joiners[mac] = frag.Joiner()
+        drops = joiner.drops
+        whole = joiner.feed(packet_bytes)
+        if joiner.drops != drops:
             print('Incomplete long packet from URC dropped')
         if whole is None or not whole.startswith(b'{'):
             return  # a fragment of a longer packet, or a keep-alive (the GEEK sends b'~')
@@ -49,14 +54,22 @@ class Telemetry:
             print('Not JSON from URC: {}'.format(whole[:60]))
             return
         if self.telemetry_callback is not None:
-            self.telemetry_callback(packet)
+            self.telemetry_callback(packet, mac)
 
     # Any length up to frag.MAX_MESSAGE: longer than one ESP-NOW packet goes
     # as fragments. Returns False if any part wasn't acked.
-    def send_packet(self, packet_bytes):
+    # to: a URC's MAC (bytes), or None for the URC heard last.
+    def send_packet(self, packet_bytes, to=None):
+        mac = to or self.peer_mac
+        if mac not in self.peers:
+            try:
+                self.esp_now.add_peer(mac)
+            except OSError:
+                pass  # already a peer
+            self.peers.add(mac)
         ok = True
         for part in self.splitter.split(packet_bytes.rstrip(b'\r\n') if isinstance(packet_bytes, bytes) else packet_bytes):
-            ok = self.esp_now.send(self.peer_mac, part, True) and ok
+            ok = self.esp_now.send(mac, part, True) and ok
         return ok
 
     def receive_callback(self, interface):
@@ -64,17 +77,19 @@ class Telemetry:
             mac, msg = interface.recv(0)  # 0 timeout == no waiting
             if mac is None:
                 return
-            # A different URC: answer that one from now on. Only for real packets
-            # (JSON or a fragment), never the GEEK bridge's 1-byte keep-alives.
+            # Packets the robot doesn't address ("to") go to the URC heard last.
+            # Only real packets (JSON or a fragment) count, never the GEEK
+            # bridge's 1-byte keep-alives.
             if mac != self.peer_mac and (msg[:1] == b'{' or frag.is_fragment(msg)):
-                try:
-                    self.esp_now.add_peer(mac)
-                except OSError:
-                    pass  # already a peer
-                print('URC is now {}'.format(mac))
+                if mac not in self.peers:
+                    try:
+                        self.esp_now.add_peer(mac)
+                    except OSError:
+                        pass  # already a peer
+                    self.peers.add(mac)
+                    print('New URC {}'.format(mac))
                 self.peer_mac = mac
-                self.joiner = frag.Joiner()
-            self.process_packet(msg)
+            self.process_packet(msg, mac)
 
     def shutdown(self):
         self.esp_now.active(False)

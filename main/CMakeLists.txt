@@ -22,6 +22,7 @@ idf_component_register(
         "ui/screens/run_screens.cpp"
         "ui/screens/calibrate_run.cpp"
         "ui/info_overlay.cpp"
+        "ui/control_overlay.cpp"
         "ui/screens/roz_run.cpp"
         "ui/screens/roz_sensors.cpp"
         "ui/screens/roz_servos.cpp"

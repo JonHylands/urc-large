@@ -283,6 +283,65 @@ def ray(x, y, ang_deg):
     return best
 
 
+class Control:
+    """Which URC controls the robot: the rules of Roz's python/roz/control.py, in short.
+    The first URC heard has control; another asks (CONTROL-REQUEST) and the controller answers
+    (CONTROL-ANSWER); a controller silent for SILENT_S loses it to the next URC heard. Packets
+    carry "urc" (the sender: a MAC, or web-<id>); ours carry "to"."""
+    SILENT_S = 10.0
+
+    def __init__(self, on_handover):
+        self.on_handover = on_handover
+        self.controller = self.asking = None
+        self.names, self.heard = {}, {}
+
+    def name(self, urc):
+        return self.names.get(urc) or urc or ""
+
+    def tell(self, send, urc, **extra):
+        send({"to": urc, "type": "control", "you": urc == self.controller, "by": self.name(self.controller), **extra})
+
+    def hand_to(self, send, urc):
+        old, self.controller, self.asking = self.controller, urc, None
+        print(f"   control: {self.name(old) or 'nobody'} -> {self.name(urc)}")
+        if old is not None:
+            self.tell(send, old)
+        self.tell(send, urc)
+        self.on_handover(old)
+
+    def admit(self, packet, send):
+        urc, kind, now = packet.get("urc"), packet.get("type"), time.monotonic()
+        if not urc:
+            return True
+        if packet.get("name"):
+            self.names[urc] = str(packet["name"])[:24]
+        present = self.controller is not None and now - self.heard.get(self.controller, -1e9) <= self.SILENT_S
+        if urc != self.controller and not present:
+            self.hand_to(send, urc)
+        self.heard[urc] = now
+        if urc == self.controller:
+            if kind == "CONTROL-ANSWER":
+                target = packet.get("for")
+                if target is not None and target == self.asking:
+                    self.asking = None
+                    if packet.get("allow"):
+                        self.hand_to(send, target)
+                    else:
+                        self.tell(send, target, denied=True)
+                return False
+            if kind in ("HELLO", "CONTROL-REQUEST"):
+                self.tell(send, urc)
+                return False
+            return True
+        if kind == "CONTROL-REQUEST":
+            self.asking = urc
+            send({"to": self.controller, "type": "control-request", "urc": urc, "name": self.name(urc)})
+            self.tell(send, urc, asking=True)
+        else:
+            self.tell(send, urc)
+        return False
+
+
 class Roz(Robot):
     sends_when_paused = False  # Roz's loop only sends telemetry while running
 
@@ -301,6 +360,23 @@ class Roz(Robot):
         self.pos = [float(v) for v in self.LYING]   # present positions, ids 1..16
         self.next_sensors = self.next_servos = 0.0
         self.t0 = time.monotonic()
+        self.control = Control(self.handed_over)
+
+    def handed_over(self, old):
+        """A new URC has control: the last one's screens close, and its mission ends."""
+        if old is None:
+            return
+        self.sensors = False
+        if self.running:
+            self.running = False
+            self.nav = "Finished"
+            print("   mission ended: control handed over")
+
+    def address(self, obj):
+        """Our packets go to the URC in control ("to" first, as Roz does)."""
+        if "to" in obj or self.control.controller is None:
+            return obj
+        return {"to": self.control.controller, **obj}
 
     def reset(self):
         self.x = self.y = 0.0
@@ -311,10 +387,16 @@ class Roz(Robot):
         self.ranges = [RANGE_MAX] * 5
 
     def handle(self, packet, send):
+        if not self.control.admit(packet, send):
+            return
         if self.handle_missions(packet, send):
             return
         kind = packet.get("type")
-        if kind == "MISSION-STARTED":
+        if kind == "SENSORS-START" and self.running:
+            # The SENSORS, SERVOS and POWER screens are for between missions.
+            send({"type": "busy", "mission": self.mission})
+            print("   sensors screen refused: a mission is running")
+        elif kind == "MISSION-STARTED":
             self.mission = packet.get("mission_name", "Wander")
             self.running, self.paused = True, True
             self.reset()
@@ -497,6 +579,7 @@ def main():
         return False
 
     def send(obj):
+        obj = getattr(robot, "address", lambda o: o)(obj)
         line = json.dumps(obj, separators=(",", ":"))
         try:
             parts = splitter.split(line)
@@ -540,6 +623,8 @@ def main():
                         print(f"<- {mac}: not JSON: {payload!r}")
                         continue
                     print(f"<- {payload}")
+                    if isinstance(packet, dict):
+                        packet["urc"] = mac.lower()   # as Roz's bridge does
                     robot.handle(packet, send)
                 elif line and line != "K":
                     print(f"   bridge: {line}")
@@ -572,6 +657,7 @@ def main_web(args):
                           server_name="robot_sim").start()
 
     def send(obj):
+        obj = getattr(robot, "address", lambda o: o)(obj)
         server.send(obj)
         if not args.quiet or "pid_p" in obj:
             line = json.dumps(obj, separators=(",", ":"))

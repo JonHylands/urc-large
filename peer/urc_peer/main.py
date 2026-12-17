@@ -11,6 +11,21 @@ import json
 URC_MAC_ADDRESS = b'\x28\x84\x85\x87\xba\x74'
 
 
+def mac_text(mac):
+    return ':'.join('{:02x}'.format(b) for b in mac)
+
+
+def mac_bytes(text):
+    """b'28:84:85:87:ba:74' -> 6 bytes, or None if it isn't a MAC."""
+    try:
+        parts = text.decode().split(':')
+        if len(parts) != 6:
+            return None
+        return bytes(int(p, 16) for p in parts)
+    except (ValueError, UnicodeError):
+        return None
+
+
 class Metro:
   def __init__(self, interval_millis):
     self.interval = interval_millis
@@ -40,7 +55,10 @@ class RobotComms:
         # rxbuf: a whole long packet (up to ~3.9 KB, sent on as fragments) fits.
         self.robot_port = UART(1, baudrate=1000000, tx=43, rx=44, rxbuf=4096, timeout=1000)
 
-    def command_callback(self, packet):
+    def command_callback(self, packet, mac):
+        # Tell the robot who sent it ("urc": the MAC), so it can tell its URCs apart.
+        if isinstance(packet, dict):
+            packet['urc'] = mac_text(mac)
         print('Got command from URC: {}'.format(packet))
         packet_bytes = json.dumps(packet)
         print('Length: {}'.format(len(packet_bytes)))  # the whole packet: fragments are joined already
@@ -52,8 +70,15 @@ class RobotComms:
             time.sleep_ms(10)
             line = self.robot_port.readline()
             print('Got command from robot: {}'.format(line[:120]))
+            # A packet for one URC starts {"to":"28:84:85:87:ba:74",... (the robot
+            # puts "to" first); one for a web URC ("to":"web-...") isn't ours to send.
+            to = None
+            if line.startswith(b'{"to":"'):
+                to = mac_bytes(line[7:24])
+                if to is None:
+                    return
             try:
-                self.comms.send_packet(line)  # split into fragments if long
+                self.comms.send_packet(line, to)  # split into fragments if long
             except ValueError as err:     # longer than frag.MAX_MESSAGE
                 print('Not sent: {}'.format(err))
 
