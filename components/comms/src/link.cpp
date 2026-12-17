@@ -276,7 +276,7 @@ Robot& Link::add_robot(const std::string& name, const Mac& mac) {
     robots_.push_back(std::make_unique<Robot>(name, mac));
     Robot& r = *robots_.back();
     if (!r.configured()) {
-        ESP_LOGW(TAG, "%s has no MAC configured (main/secrets.h)", name.c_str());
+        ESP_LOGW(TAG, "%s has no MAC configured (data/robots.json)", name.c_str());
     } else if (started_ && !esp_now_is_peer_exist(mac.data())) {
         esp_now_peer_info_t peer;
         std::memset(&peer, 0, sizeof(peer));

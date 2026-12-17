@@ -1,10 +1,15 @@
 #include "robots.h"
 
+#include <cstdio>
+#include <map>
 #include <memory>
 #include <string>
 #include <vector>
 
+#include "cJSON.h"
 #include "comms/link.h"
+#include "esp_log.h"
+#include "storage.h"
 #include "ui/images.h"
 #include "ui/images/roz_topdown.h"
 #include "ui/screens/card_previews.h"
@@ -12,12 +17,6 @@
 #include "ui/screens/roz_sensors.h"
 #include "ui/screens/robot_windows.h"
 
-#if __has_include("secrets.h")
-#include "secrets.h"
-#else
-#warning "main/secrets.h missing: robots have no MACs (copy secrets.example.h)"
-#include "secrets.example.h"
-#endif
 
 namespace robots {
 
@@ -25,7 +24,46 @@ namespace {
 
 namespace cards = ui::cards;
 
-comms::Mac mac(const uint8_t (&m)[6]) { return {m[0], m[1], m[2], m[3], m[4], m[5]}; }
+constexpr const char* TAG = "robots";
+
+// Each robot's MAC, from /data/robots.json (data/robots.json in the repo,
+// gitignored; see data/robots.example.json):
+//   {"ROZ": "34:85:18:ab:f6:50", ...}   or   {"ROZ": {"mac": "..."}, ...}
+// A robot that's missing or empty gets a zero MAC: "no MAC set".
+std::map<std::string, comms::Mac> load_macs(const char* path) {
+    std::map<std::string, comms::Mac> out;
+    FILE* f = std::fopen(path, "rb");
+    if (!f) {
+        ESP_LOGW(TAG, "%s not found: no robot has a MAC (copy data/robots.example.json)", path);
+        return out;
+    }
+    std::string text;
+    char buf[256];
+    for (size_t n; (n = std::fread(buf, 1, sizeof(buf), f)) > 0;) text.append(buf, n);
+    std::fclose(f);
+    cJSON* root = cJSON_Parse(text.c_str());
+    if (!cJSON_IsObject(root)) {
+        ESP_LOGE(TAG, "%s isn't a JSON object: no robot has a MAC", path);
+        cJSON_Delete(root);
+        return out;
+    }
+    const cJSON* item;
+    cJSON_ArrayForEach(item, root) {
+        if (item->string[0] == '_') continue;  // comments
+        const cJSON* v = cJSON_IsObject(item) ? cJSON_GetObjectItemCaseSensitive(item, "mac") : item;
+        if (!cJSON_IsString(v) || !*v->valuestring) continue;
+        unsigned b[6];
+        char extra;
+        if (std::sscanf(v->valuestring, "%2x:%2x:%2x:%2x:%2x:%2x%c", &b[0], &b[1], &b[2], &b[3], &b[4], &b[5],
+                        &extra) != 6) {
+            ESP_LOGE(TAG, "%s: %s's MAC '%s' isn't aa:bb:cc:dd:ee:ff", path, item->string, v->valuestring);
+            continue;
+        }
+        out[item->string] = {uint8_t(b[0]), uint8_t(b[1]), uint8_t(b[2]), uint8_t(b[3]), uint8_t(b[4]), uint8_t(b[5])};
+    }
+    cJSON_Delete(root);
+    return out;
+}
 
 // The robot's missions come from the robot (ui/screens/mission_menu.h).
 // Each menu keeps one MissionMenu for the life of the program.
@@ -36,16 +74,18 @@ std::shared_ptr<ui::MissionMenu> missions(board::Board& b, comms::Robot& robot, 
 
 // Not ported yet: the card shows its preview and says so.
 ui::MenuItem todo(const char* label, ui::CardPreview preview, ui::CardStatusFn status = cards::todo_status()) {
-    return {label, nullptr, std::move(preview), std::move(status)};
+    return {label, nullptr, std::move(preview), std::move(status), ""};
 }
 
 }  // namespace
 
 ui::ChainPtr build_chain(board::Board& b) {
     auto& link = comms::Link::get();
-    comms::Robot& crawler = link.add_robot("CRAWLER", mac(secrets::CRAWLER_MAC));
-    comms::Robot& pendu = link.add_robot("PENDU", mac(secrets::PENDU_MAC));
-    comms::Robot& roz = link.add_robot("ROZ", mac(secrets::ROZ_MAC));
+    const std::string path = std::string(storage::kBasePath) + "/robots.json";
+    auto macs = load_macs(path.c_str());
+    comms::Robot& crawler = link.add_robot("CRAWLER", macs["CRAWLER"]);
+    comms::Robot& pendu = link.add_robot("PENDU", macs["PENDU"]);
+    comms::Robot& roz = link.add_robot("ROZ", macs["ROZ"]);
 
     const lv_color_t orange = lv_color_make(255, 152, 0);
     const lv_color_t purple = lv_color_make(156, 39, 176);
@@ -78,7 +118,7 @@ ui::ChainPtr build_chain(board::Board& b) {
                     roz_missions->item(),
                     ui::MenuItem{"SENSORS", [&b, &roz] { ui::Navigator::get().push(ui::make_roz_sensors(b, roz)); },
                                  cards::radar(roz, &roz_topdown, roz_topdown_geom::kAnchorX, roz_topdown_geom::kAnchorY),
-                                 cards::link_status(roz)},
+                                 cards::link_status(roz), ""},
                     todo("SERVOS", cards::servo_ring(roz, 16), cards::hottest_status(roz))},
                 [roz_missions] { roz_missions->opened(); }),
             std::make_shared<RobotWindow>("TTROBOT", &ui::images::ttrobot(), green, std::vector<ui::MenuItem>{}),

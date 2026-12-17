@@ -1,0 +1,6 @@
+{
+  "_comment": "Copy to robots.json (gitignored) and fill in each robot's MAC: the ESP32 on the robot that runs urc_peer, or the GEEK bridge (peer/geek_bridge.py) when testing with tools/robot_sim.py. Leave a robot out, or empty, if it isn't set up yet.",
+  "CRAWLER": "",
+  "PENDU": "",
+  "ROZ": ""
+}

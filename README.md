@@ -25,7 +25,7 @@ Not ported yet: PID, the other robots' sensors, motors, Roz's SERVOS menu and th
 
 ## Robot link
 
-Each robot's MAC goes in `main/secrets.h`, which git ignores. Copy `main/secrets.example.h` to create it.
+Each robot's MAC goes in `data/robots.json`, which git ignores. Copy `data/robots.example.json` to create it. `idf.py flash` writes it to the URC's `/data` partition, which is read at boot.
 
 To test without a robot, use an ESP32-S3-GEEK running `peer/geek_bridge.py` as its `main.py`. It passes ESP-NOW packets to and from USB serial. Point the robots' MACs at the GEEK, then run:
 

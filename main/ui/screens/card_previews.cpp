@@ -180,7 +180,7 @@ CardPreview gauge() {
 
 CardStatusFn link_status(comms::Robot& robot) {
     return [&robot](lv_color_t accent) -> CardStatus {
-        if (!robot.configured()) return {"no MAC set in secrets.h", palette().alert};
+        if (!robot.configured()) return {"no MAC in robots.json", palette().alert};
         const int64_t since = robot.ms_since_heard();
         if (since < 0) return {"not heard yet", kDim};
         char buf[48];

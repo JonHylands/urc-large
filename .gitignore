@@ -7,6 +7,6 @@ dependencies.lock
 .cache/
 .vscode/
 *.swp
-# Robot MAC addresses etc. — see main/secrets.example.h
-main/secrets.h
+# Robot MAC addresses: see data/robots.example.json
+data/robots.json
 __pycache__/

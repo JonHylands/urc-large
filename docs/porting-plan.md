@@ -55,7 +55,7 @@ The source is `~/Dropbox/development/urc/code` (MicroPython on a GC9A01 240×240
 
 ```
 components/board/   BSP — done (bring-up)
-components/comms/   EspNowLink: peers from NVS/secrets, JSON (cJSON) encode/decode,
+components/comms/   EspNowLink: peers from data/robots.json, JSON (cJSON) encode/decode,
                     RX queue → LVGL task, link-quality / last-seen per robot
 main/ui/            Theme, Nav (chain stack), widgets, screens
 main/robots/        One module per robot: menu entries + mission defs + telemetry model
