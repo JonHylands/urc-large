@@ -119,7 +119,8 @@ ui::ChainPtr build_chain(board::Board& b) {
                     ui::MenuItem{"SENSORS", [&b, &roz] { ui::Navigator::get().push(ui::make_roz_sensors(b, roz)); },
                                  cards::radar(roz, &roz_topdown, roz_topdown_geom::kAnchorX, roz_topdown_geom::kAnchorY),
                                  cards::link_status(roz), ""},
-                    todo("SERVOS", cards::servo_ring(roz, 16), cards::hottest_status(roz))},
+                    ui::MenuItem{"SERVOS", [&b, &roz] { ui::Navigator::get().push(ui::make_roz_servos(b, roz)); },
+                                 cards::servo_ring(roz, 16), cards::hottest_status(roz), ""}},
                 [roz_missions] { roz_missions->opened(); }),
             std::make_shared<RobotWindow>("TTROBOT", &ui::images::ttrobot(), green, std::vector<ui::MenuItem>{}),
         });

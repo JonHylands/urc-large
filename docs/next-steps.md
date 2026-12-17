@@ -142,10 +142,13 @@ Packets over ESP-NOW's 250 bytes, up to about 3.9 KB, are split into fragments
 ## The SENSORS protocol (Roz, between missions)
 
     URC -> Roz   {"type":"SENSORS-START"} / {"type":"SENSORS-STOP"}
+                 {"type":"SENSORS-START","servos_ms":200}   the SERVOS screen: servo packets at 5 Hz
                  {"type":"TORQUE","on":bool}    all 16 servos
+                 {"type":"TORQUE","id":3,"on":bool}   one servo; on holds it where it is
     Roz -> URC   {"type":"sensors", rng[5], raw[5], imu[pitch,roll,yaw], flow[dx,dy], rv, ps, btn,
                   pose[LF,RF,LR,RR coxa, head yaw, tail base, tail end]}   10 Hz, about 180 bytes
-                 {"type":"servos", t[16] C, v[16] volts x10, q[16] 0/1}    2 Hz, about 180 bytes
+                 {"type":"servos", t[16] C, v[16] volts x10, q[16] 0/1, p[16] position (-1: no answer),
+                  l[16] load %}    2 Hz (servos_ms if asked), about 300 bytes: two fragments
 
 The URC re-sends START every 2 s while no sensors packet arrives. Opening the screen turns the
 screensaver off. Roz sends sensors and servos packets on separate passes of its loop: a burst of
@@ -188,4 +191,6 @@ buffer) should be fine.
   harmless, cause unknown.
 - "waiting for Roz..." sits under the title (y 62) and overlaps the IMU page's yaw readout and
   the servos page's head label until data arrives.
-- Roz's SERVOS card is still a placeholder (todo): it shows the hottest servo if one is reported.
+- Roz's SERVOS card (2026-12-16) opens a grid of all 16 servos (temperature; filled = torque on;
+  "none" = didn't answer) and a page per servo (position dial, temp, volts, load, its own torque),
+  swiping through the others. Checked against Roz's sim bus; not yet with real servos.

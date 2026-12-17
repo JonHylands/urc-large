@@ -41,6 +41,9 @@ struct RozServos {
     std::array<int, kCount> temp{};         // C
     std::array<float, kCount> volts{};
     std::array<bool, kCount> torque{};
+    std::array<int, kCount> pos{};          // present position 0..1023; -1: didn't answer
+    std::array<int, kCount> load{};         // percent, negative = clockwise
+    bool has_pos = false;                   // Roz sends positions and loads (since 2026-12-16)
     int64_t at_us = 0;
 };
 
@@ -48,7 +51,8 @@ class SensorSession {
 public:
     static constexpr int kHistory = 100;    // range samples kept: 10 s at 10 Hz
 
-    SensorSession(board::Board& b, comms::Robot& robot);
+    // servos_ms: ask for servo packets this often (Roz's default, 500 ms, if 0).
+    SensorSession(board::Board& b, comms::Robot& robot, uint32_t servos_ms = 0);
     ~SensorSession();
     SensorSession(const SensorSession&) = delete;
     SensorSession& operator=(const SensorSession&) = delete;
@@ -74,14 +78,18 @@ public:
     // shows the new state at once (the next servos packet confirms it).
     bool any_torque() const;
     void set_torque(bool on);
+    // One servo's torque (id 1..16); on holds it where it is.
+    void set_torque(int id, bool on);
 
 private:
     void on_packet(const cJSON* packet);
     void keep_alive();
+    void send_start();
 
     board::Board& board_;
     comms::Robot& robot_;
     int listener_ = 0;
+    uint32_t servos_ms_ = 0;
     lv_timer_t* timer_ = nullptr;
     RozSensors s_;
     RozServos servos_;
@@ -94,5 +102,10 @@ private:
 
 // The SENSORS chain for Roz.
 ChainPtr make_roz_sensors(board::Board& b, comms::Robot& robot);
+
+// Roz's SERVOS screen: every servo's health on one page; tapping one opens
+// its own page (position, temperature, voltage, load, torque), and swiping
+// there moves through the others. See roz_servos.cpp.
+ChainPtr make_roz_servos(board::Board& b, comms::Robot& robot);
 
 }  // namespace ui

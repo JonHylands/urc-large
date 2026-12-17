@@ -21,7 +21,7 @@ Working so far:
   SENSORS screen: ranges, range history, IMU, flow, power and button, and servos (Roz drawn in its
   real pose, temperatures, torque on/off). The packets are listed in `components/comms/include/comms/link.h`.
 
-Not ported yet: PID, the other robots' sensors, motors, Roz's SERVOS menu and the Crawler's cone map.
+Not ported yet: PID, the other robots' sensors, motors and the Crawler's cone map.
 
 ## Robot link
 

@@ -344,7 +344,7 @@ void Link::poll() {
         const bool whole = r->joiner_.feed(p.data, size_t(p.len), now, msg);
         if (r->joiner_.drops() != drops) ESP_LOGW(TAG, "<- %s: incomplete long packet dropped", r->name().c_str());
         if (!whole || msg.empty() || msg[0] != '{') continue;  // keep-alives etc. (see peer/geek_bridge.py)
-        if (msg.size() > frag::kPacket) ESP_LOGI(TAG, "<- %s: long packet, %u bytes", r->name().c_str(), unsigned(msg.size()));
+        if (msg.size() > frag::kPacket) ESP_LOGD(TAG, "<- %s: long packet, %u bytes", r->name().c_str(), unsigned(msg.size()));
         cJSON* packet = cJSON_ParseWithLength(msg.data(), msg.size());
         if (!packet || !cJSON_IsObject(packet)) {
             ESP_LOGW(TAG, "<- %s: not a JSON object: %.40s", r->name().c_str(), msg.c_str());

@@ -18,14 +18,18 @@
 //
 // Roz's SENSORS screen (between missions):
 //   URC -> robot   {"type": "SENSORS-START"}, {"type": "SENSORS-STOP"}
+//                  {"type": "SENSORS-START", "servos_ms": 200}   SERVOS: servo packets faster
 //                  {"type": "TORQUE", "on": bool}       all servos
+//                  {"type": "TORQUE", "id": 1..16, "on": bool}   one servo
 //   robot -> URC   {"type": "sensors", rng: [F,FL,FR,L,R] averaged mm,
 //                   raw: [5] latest mm, imu: [pitch, roll, yaw] deg,
 //                   flow: [dx, dy] counts, rv, ps, btn: 0/1,
 //                   pose: [LF, RF, LR, RR coxa, head yaw, tail base, tail end]
 //                   present positions}  10 Hz
 //                  {"type": "servos", t: [16] temps C, v: [16] volts x10,
-//                   q: [16] torque 0/1}  2 Hz (servo ids 1..16)
+//                   q: [16] torque 0/1, p: [16] present position (-1: no
+//                   answer), l: [16] load percent}  2 Hz, or servos_ms
+//                   (servo ids 1..16; about 300 bytes, so two fragments)
 //
 // Packets arrive in the WiFi task and are queued; poll() (run from an LVGL
 // timer) applies them, so everything else here is used from the LVGL task.

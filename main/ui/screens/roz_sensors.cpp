@@ -11,16 +11,17 @@
 #include "ui/images/roz_pose.h"
 #include "ui/images/roz_topdown.h"
 #include "ui/screens/roz_draw.h"
+#include "ui/screens/roz_page.h"
 #include "ui/theme.h"
 
 namespace ui {
 
 using namespace roz_draw;
+using namespace rozpage;
 
 namespace {
 
 constexpr const char* TAG = "roz";
-constexpr uint32_t kRefreshMs = 100;        // sensors come at 10 Hz
 constexpr int64_t kFreshUs = 1'500'000;
 constexpr uint32_t kRestartMs = 2000;       // resend SENSORS-START this often while nothing comes
 constexpr size_t kTraceMax = 400;
@@ -43,65 +44,18 @@ bool get_numbers(const cJSON* obj, const char* key, float* out, int n) {
     return true;
 }
 
-lv_color_t temp_color(int c) {
-    const Palette& p = palette();
-    return c >= 65 ? p.alert : (c >= 50 ? p.warning : p.good);
-}
-
-lv_color_t volts_color(float v) {
-    const Palette& p = palette();
-    return v < 10.5f ? p.alert : (v < 11.1f ? p.warning : p.good);
-}
-
-lv_obj_t* make_title(lv_obj_t* scr, const char* text, int32_t y = 36) {
-    lv_obj_t* t = make_label(scr, &lv_font_montserrat_20, palette().title);
-    lv_label_set_text(t, text);
-    lv_obj_set_style_text_letter_space(t, 2, 0);
-    lv_obj_align(t, LV_ALIGN_TOP_MID, 0, y);
-    return t;
-}
-
-lv_obj_t* make_note(lv_obj_t* scr, const char* text, int32_t y) {
-    lv_obj_t* l = make_label(scr, &lv_font_montserrat_14, kDim);
-    lv_label_set_text(l, text);
-    lv_obj_align(l, LV_ALIGN_TOP_MID, 0, y);
-    return l;
-}
-
-// A rounded button; `cb` gets `user`.
-lv_obj_t* make_button(lv_obj_t* scr, const char* text, int32_t w, int32_t h, int32_t y, lv_event_cb_t cb, void* user,
-                      lv_obj_t** label_out = nullptr) {
-    lv_obj_t* b = lv_button_create(scr);
-    lv_obj_remove_style_all(b);
-    lv_obj_set_size(b, w, h);
-    lv_obj_align(b, LV_ALIGN_TOP_MID, 0, y);
-    lv_obj_set_style_radius(b, 12, 0);
-    lv_obj_set_style_bg_color(b, palette().button, 0);
-    lv_obj_set_style_bg_opa(b, LV_OPA_COVER, 0);
-    lv_obj_set_style_bg_color(b, lv_color_lighten(palette().button, 40), LV_STATE_PRESSED);
-    lv_obj_set_style_bg_color(b, kConeBgEdge, LV_STATE_DISABLED);
-    lv_obj_set_style_text_color(b, lv_color_white(), 0);
-    lv_obj_set_style_text_color(b, palette().button, LV_STATE_DISABLED);
-    lv_obj_t* l = lv_label_create(b);  // inherits the button's text colour
-    lv_obj_set_style_text_font(l, &lv_font_montserrat_20, 0);
-    lv_label_set_text(l, text);
-    lv_obj_center(l);
-    if (cb) lv_obj_add_event_cb(b, cb, LV_EVENT_CLICKED, user);
-    if (label_out) *label_out = l;
-    return b;
-}
-
 }  // namespace
 
 // ---------------------------------------------------------------------------
 // SensorSession
 // ---------------------------------------------------------------------------
 
-SensorSession::SensorSession(board::Board& b, comms::Robot& robot) : board_(b), robot_(robot) {
+SensorSession::SensorSession(board::Board& b, comms::Robot& robot, uint32_t servos_ms)
+    : board_(b), robot_(robot), servos_ms_(servos_ms) {
     listener_ = comms::Link::get().subscribe([this](comms::Robot& r, const cJSON* packet) {
         if (&r == &robot_) on_packet(packet);
     });
-    robot_.send_type("SENSORS-START");
+    send_start();
     timer_ = lv_timer_create([](lv_timer_t* t) { static_cast<SensorSession*>(lv_timer_get_user_data(t))->keep_alive(); },
                              kRestartMs, this);
     // Moving Roz's legs by hand while watching shouldn't blank the screen.
@@ -118,7 +72,16 @@ SensorSession::~SensorSession() {
 }
 
 void SensorSession::keep_alive() {
-    if (!fresh()) robot_.send_type("SENSORS-START");
+    if (!fresh()) send_start();
+}
+
+void SensorSession::send_start() {
+    cJSON* extra = nullptr;
+    if (servos_ms_) {
+        extra = cJSON_CreateObject();
+        cJSON_AddNumberToObject(extra, "servos_ms", servos_ms_);
+    }
+    robot_.send_type("SENSORS-START", extra);
 }
 
 bool SensorSession::fresh() const { return s_.at_us && esp_timer_get_time() - s_.at_us < kFreshUs; }
@@ -186,6 +149,14 @@ void SensorSession::on_packet(const cJSON* packet) {
         if (get_numbers(packet, "q", q, RozServos::kCount)) {
             for (int i = 0; i < RozServos::kCount; ++i) servos_.torque[i] = q[i] != 0;
         }
+        float p[RozServos::kCount], l[RozServos::kCount];
+        if (get_numbers(packet, "p", p, RozServos::kCount)) {
+            servos_.has_pos = true;
+            for (int i = 0; i < RozServos::kCount; ++i) servos_.pos[i] = int(std::lround(p[i]));
+            if (get_numbers(packet, "l", l, RozServos::kCount)) {
+                for (int i = 0; i < RozServos::kCount; ++i) servos_.load[i] = int(std::lround(l[i]));
+            }
+        }
         servos_.at_us = esp_timer_get_time();
     }
 }
@@ -213,71 +184,21 @@ void SensorSession::set_torque(bool on) {
     servos_.torque.fill(on);
 }
 
+void SensorSession::set_torque(int id, bool on) {
+    if (id < 1 || id > RozServos::kCount) return;
+    cJSON* extra = cJSON_CreateObject();
+    cJSON_AddNumberToObject(extra, "id", id);
+    cJSON_AddBoolToObject(extra, "on", on);
+    robot_.send_type("TORQUE", extra);
+    servos_.torque[id - 1] = on;
+}
+
 namespace {
 
 // ---------------------------------------------------------------------------
 // Pages
 // ---------------------------------------------------------------------------
 
-class SensorPage : public Window {
-public:
-    SensorPage(std::string name, std::shared_ptr<SensorSession> session)
-        : Window(std::move(name)), session_(std::move(session)) {}
-    ~SensorPage() override { stop(); }
-
-    void on_activate() override {
-        refresh();
-        if (!timer_) {
-            timer_ = lv_timer_create(
-                [](lv_timer_t* t) { static_cast<SensorPage*>(lv_timer_get_user_data(t))->refresh(); }, kRefreshMs,
-                this);
-        }
-    }
-    void on_deactivate() override { stop(); }
-
-protected:
-    virtual void build_page(lv_obj_t* scr) = 0;
-    virtual void refresh_page() = 0;
-
-    void build(lv_obj_t* scr) override {
-        backdrop::apply(scr, kRoz);
-        build_page(scr);
-        waiting_ = make_label(scr, &lv_font_montserrat_14, palette().warning);
-        lv_label_set_text(waiting_, "waiting for Roz...");
-        lv_obj_align(waiting_, LV_ALIGN_TOP_MID, 0, 62);
-    }
-
-    SensorSession& session() { return *session_; }
-    const RozSensors& s() const { return session_->sensors(); }
-
-    // Whether what a drawing shows (`now`, its inputs rounded to what can
-    // be seen) differs from what it showed last; remembers `now`. Pages
-    // redraw only then, and only their drawing's region: every page used
-    // to redraw the whole screen ten times a second.
-    static bool changed(std::vector<int32_t>& last, std::vector<int32_t> now) {
-        if (now == last) return false;
-        last = std::move(now);
-        return true;
-    }
-
-    void refresh() {
-        if (!built()) return;
-        lv_obj_set_hidden(waiting_, session_->fresh());
-        refresh_page();
-    }
-
-private:
-    void stop() {
-        if (timer_) {
-            lv_timer_delete(timer_);
-            timer_ = nullptr;
-        }
-    }
-
-    std::shared_ptr<SensorSession> session_;
-    lv_timer_t* timer_ = nullptr;
-    lv_obj_t* waiting_ = nullptr;
-};
 
 // ---- 1. ranges: the five cones, averaged fill, latest reading as a line ----
 
