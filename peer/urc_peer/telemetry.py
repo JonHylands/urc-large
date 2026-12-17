@@ -13,6 +13,12 @@ class Telemetry:
         self.wlan = network.WLAN(network.STA_IF)
         self.wlan.active(True)
         self.wlan.disconnect()   # Because ESP8266 auto-connects to last Access Point
+        # Power saving lets the radio doze and miss packets (they go unacked);
+        # MicroPython's ESP-NOW docs warn about it. The GEEK bridge does the same.
+        try:
+            self.wlan.config(pm=self.wlan.PM_NONE)
+        except (AttributeError, ValueError):
+            pass
 
         self.esp_now = espnow.ESPNow()
         # The default buffer (526 bytes) holds two packets; a long packet

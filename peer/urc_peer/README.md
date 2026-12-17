@@ -18,6 +18,9 @@ included, which left no way in over USB. That's why the 2026-12-16 update went i
 through the ROM bootloader (BOOT held, then RESET), with the filesystem image edited
 on the desktop. A full flash backup from before is in `~/roz-bridge-backup/`.
 
+Not on Roz's bridge yet: WiFi power saving off (2026-12-16, after the install), for
+the occasional missed ack. Copy `telemetry.py` next time the bridge is on USB.
+
 To install, copy all three files to the bridge, then reset it:
 
     rshell -p /dev/ttyACM0 cp peer/urc_peer/main.py peer/urc_peer/telemetry.py peer/frag.py /pyboard/
