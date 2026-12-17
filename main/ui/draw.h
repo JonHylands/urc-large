@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 
 #include "lvgl.h"
 #include "ui/theme.h"
@@ -56,6 +57,16 @@ struct Painter {
 
     lv_point_t at(lv_point_t p) const { return {p.x + o.x, p.y + o.y}; }
 
+    // Whether anything drawn in `a` (absolute) can show in the area being
+    // redrawn. LVGL redraws each dirty area separately and makes, queues and
+    // dispatches a draw task for every call, even one that misses the area
+    // entirely, so every helper here skips those itself: on the radar page
+    // that halved the cost of the heading ring.
+    bool visible(const lv_area_t& a) const {
+        const lv_area_t& clip = layer->_clip_area;
+        return a.x1 <= clip.x2 && a.x2 >= clip.x1 && a.y1 <= clip.y2 && a.y2 >= clip.y1;
+    }
+
     // An arc band: our angles (0 = up, clockwise) -> LVGL's (0 = 3 o'clock).
     void arc(lv_point_t c, int32_t r, int32_t width, float a0, float a1, lv_color_t col, lv_opa_t opa = LV_OPA_COVER,
              bool rounded = false) const {
@@ -68,6 +79,9 @@ struct Painter {
         d.start_angle = int32_t(std::lround(wrap360(a0 - 90)));
         d.end_angle = int32_t(std::lround(wrap360(a1 - 90)));
         if (d.start_angle == d.end_angle) return;
+        lv_area_t box;
+        lv_draw_arc_get_area(d.center.x, d.center.y, d.radius, d.start_angle, d.end_angle, d.width, rounded, &box);
+        if (!visible(box)) return;
         d.color = col;
         d.opa = opa;
         d.rounded = rounded;
@@ -75,14 +89,17 @@ struct Painter {
     }
 
     // A filled sector.
-    void wedge(lv_point_t c, float angle, float half, float r, lv_color_t col, lv_opa_t opa) const {
+    void wedge(lv_point_t c, float angle, float half, float r, lv_color_t col, lv_opa_t opa = LV_OPA_COVER) const {
         arc(c, int32_t(r), int32_t(r), angle - half, angle + half, col, opa);
     }
 
     void line(lv_point_t a, lv_point_t b, lv_color_t col, int32_t w, lv_opa_t opa = LV_OPA_COVER) const {
+        const lv_point_t pa = at(a), pb = at(b);
+        const lv_area_t box = {std::min(pa.x, pb.x) - w, std::min(pa.y, pb.y) - w, std::max(pa.x, pb.x) + w,
+                               std::max(pa.y, pb.y) + w};
+        if (!visible(box)) return;
         lv_draw_line_dsc_t d;
         lv_draw_line_dsc_init(&d);
-        const lv_point_t pa = at(a), pb = at(b);
         d.p1 = {pa.x, pa.y};
         d.p2 = {pb.x, pb.y};
         d.color = col;
@@ -99,15 +116,38 @@ struct Painter {
         line(c, polar(c, angle + half, r), col, w);
     }
 
+    // A full ring `width` wide inside radius r: drawn as a circle's border,
+    // which costs half what the same band does as arcs.
+    void ring(lv_point_t c, int32_t r, int32_t width, lv_color_t col, lv_opa_t opa = LV_OPA_COVER) const {
+        const lv_point_t p = at(c);
+        const lv_area_t a = {p.x - r, p.y - r, p.x + r, p.y + r};
+        const lv_area_t& clip = layer->_clip_area;
+        // Nothing to do if the area being redrawn is inside the ring's hole.
+        const int32_t in = r - width - 1;
+        const int32_t dx = std::max(std::abs(clip.x1 - p.x), std::abs(clip.x2 - p.x));
+        const int32_t dy = std::max(std::abs(clip.y1 - p.y), std::abs(clip.y2 - p.y));
+        if (!visible(a) || (in > 0 && dx * dx + dy * dy < in * in)) return;
+        lv_draw_border_dsc_t d;
+        lv_draw_border_dsc_init(&d);
+        d.color = col;
+        d.opa = opa;
+        d.width = width;
+        d.radius = LV_RADIUS_CIRCLE;
+        lv_draw_border(layer, &d, &a);
+    }
+
     // A dashed arc: short arcs `dash` degrees long, `dash` apart.
     void dashed_arc(lv_point_t c, int32_t r, float a0, float a1, float dash, lv_color_t col, lv_opa_t opa) const {
         for (float a = a0; a < a1; a += 2 * dash) arc(c, r + 1, 2, a, std::min(a + dash, a1), col, opa);
     }
 
     void triangle(lv_point_t a, lv_point_t b, lv_point_t c, lv_color_t col, lv_opa_t opa = LV_OPA_COVER) const {
+        const lv_point_t pa = at(a), pb = at(b), pc = at(c);
+        const lv_area_t box = {std::min({pa.x, pb.x, pc.x}) - 1, std::min({pa.y, pb.y, pc.y}) - 1,
+                               std::max({pa.x, pb.x, pc.x}) + 1, std::max({pa.y, pb.y, pc.y}) + 1};
+        if (!visible(box)) return;
         lv_draw_triangle_dsc_t d;
         lv_draw_triangle_dsc_init(&d);
-        const lv_point_t pa = at(a), pb = at(b), pc = at(c);
         d.p[0] = {pa.x, pa.y};
         d.p[1] = {pb.x, pb.y};
         d.p[2] = {pc.x, pc.y};
@@ -118,6 +158,9 @@ struct Painter {
 
     void disc(lv_point_t c, int32_t r, lv_color_t fill, lv_opa_t opa = LV_OPA_COVER, int32_t border = 0,
               lv_color_t border_col = lv_color_black()) const {
+        const lv_point_t p = at(c);
+        const lv_area_t a = {p.x - r, p.y - r, p.x + r, p.y + r};
+        if (!visible(a)) return;
         lv_draw_rect_dsc_t d;
         lv_draw_rect_dsc_init(&d);
         d.radius = LV_RADIUS_CIRCLE;
@@ -125,47 +168,50 @@ struct Painter {
         d.bg_opa = opa;
         d.border_width = border;
         d.border_color = border_col;
-        const lv_point_t p = at(c);
-        const lv_area_t a = {p.x - r, p.y - r, p.x + r, p.y + r};
         lv_draw_rect(layer, &d, &a);
     }
 
     void square(lv_point_t c, int32_t half, lv_color_t col, int32_t border) const {
+        const lv_point_t p = at(c);
+        const lv_area_t a = {p.x - half, p.y - half, p.x + half, p.y + half};
+        if (!visible(a)) return;
         lv_draw_rect_dsc_t d;
         lv_draw_rect_dsc_init(&d);
         d.bg_opa = LV_OPA_TRANSP;
         d.border_width = border;
         d.border_color = col;
-        const lv_point_t p = at(c);
-        const lv_area_t a = {p.x - half, p.y - half, p.x + half, p.y + half};
         lv_draw_rect(layer, &d, &a);
     }
 
     // An image centred on c, scaled by `scale` (256 = 1:1).
     void image(const lv_image_dsc_t* src, lv_point_t c, int32_t scale = 256, lv_opa_t opa = LV_OPA_COVER) const {
         if (!src) return;
+        const int32_t w = int32_t(src->header.w), h = int32_t(src->header.h);
+        const lv_point_t p = at(c);
+        const lv_area_t a = {p.x - w / 2, p.y - h / 2, p.x - w / 2 + w - 1, p.y - h / 2 + h - 1};
+        // The scaled image is drawn around the same centre.
+        const int32_t sw = w * scale / 512 + 1, sh = h * scale / 512 + 1;
+        if (!visible({p.x - sw, p.y - sh, p.x + sw, p.y + sh})) return;
         lv_draw_image_dsc_t d;
         lv_draw_image_dsc_init(&d);
         d.src = src;
         d.scale_x = d.scale_y = scale;
-        const int32_t w = int32_t(src->header.w), h = int32_t(src->header.h);
         d.pivot = {w / 2, h / 2};
         d.opa = opa;
-        const lv_point_t p = at(c);
-        const lv_area_t a = {p.x - w / 2, p.y - h / 2, p.x - w / 2 + w - 1, p.y - h / 2 + h - 1};
         lv_draw_image(layer, &d, &a);
     }
 
     void text(lv_point_t c, const char* s, const lv_font_t* font, lv_color_t col) const {
+        const lv_point_t p = at(c);
+        const int32_t h = lv_font_get_line_height(font);
+        const lv_area_t a = {p.x - 40, p.y - h / 2, p.x + 40, p.y + h / 2};
+        if (!visible(a)) return;
         lv_draw_label_dsc_t d;
         lv_draw_label_dsc_init(&d);
         d.text = s;
         d.font = font;
         d.color = col;
         d.align = LV_TEXT_ALIGN_CENTER;
-        const lv_point_t p = at(c);
-        const int32_t h = lv_font_get_line_height(font);
-        const lv_area_t a = {p.x - 40, p.y - h / 2, p.x + 40, p.y + h / 2};
         lv_draw_label(layer, &d, &a);
     }
 };
@@ -195,6 +241,51 @@ inline lv_obj_t* make_label(lv_obj_t* parent, const lv_font_t* font, lv_color_t 
     lv_obj_set_style_text_color(l, col, 0);
     lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
     return l;
+}
+
+// Setters that leave the object alone when the value hasn't changed. LVGL
+// redraws an object whenever its text or a style is set, even to the value
+// it already has, so pages refreshed on a timer use these.
+inline void set_text(lv_obj_t* label, const char* text) {
+    const char* now = lv_label_get_text(label);
+    if (!now || std::strcmp(now, text) != 0) lv_label_set_text(label, text);
+}
+inline void set_text_color(lv_obj_t* obj, lv_color_t c) {
+    if (!lv_color_eq(lv_obj_get_style_text_color(obj, LV_PART_MAIN), c)) lv_obj_set_style_text_color(obj, c, 0);
+}
+inline void set_bg_color(lv_obj_t* obj, lv_color_t c) {
+    if (!lv_color_eq(lv_obj_get_style_bg_color(obj, LV_PART_MAIN), c)) lv_obj_set_style_bg_color(obj, c, 0);
+}
+inline void set_border_color(lv_obj_t* obj, lv_color_t c) {
+    if (!lv_color_eq(lv_obj_get_style_border_color(obj, LV_PART_MAIN), c)) lv_obj_set_style_border_color(obj, c, 0);
+}
+
+// Invalidate only the ring between radii r_in and r_out around `c` (screen
+// coordinates, relative to `obj`'s origin), as horizontal bands, rather than
+// the whole square around it. At most 20 areas: LVGL keeps 32
+// (LV_INV_BUF_SIZE), and when they overflow it redraws the whole screen.
+inline void invalidate_ring(lv_obj_t* obj, lv_point_t c, int32_t r_in, int32_t r_out) {
+    lv_area_t o;
+    lv_obj_get_coords(obj, &o);
+    constexpr int32_t kBand = 48;
+    for (int32_t y0 = c.y - r_out; y0 < c.y + r_out; y0 += kBand) {
+        const int32_t y1 = std::min(y0 + kBand, c.y + r_out);
+        // Nearest and farthest |dy| from the centre within this band.
+        const int32_t near = (y0 <= c.y && y1 >= c.y) ? 0 : std::min(std::abs(y0 - c.y), std::abs(y1 - c.y));
+        const int32_t far = std::max(std::abs(y0 - c.y), std::abs(y1 - c.y));
+        const int32_t wo = int32_t(std::ceil(std::sqrt(float(r_out * r_out - near * near))));
+        const int32_t wi = far < r_in ? int32_t(std::floor(std::sqrt(float(r_in * r_in - far * far)))) : 0;
+        auto add = [&](int32_t x0, int32_t x1) {
+            const lv_area_t a = {o.x1 + x0, o.y1 + y0, o.x1 + x1, o.y1 + y1 - 1};
+            lv_obj_invalidate_area(obj, &a);
+        };
+        if (wi > 0) {
+            add(c.x - wo, c.x - wi);
+            add(c.x + wi, c.x + wo);
+        } else {
+            add(c.x - wo, c.x + wo);
+        }
+    }
 }
 
 // Centre a label on a point (labels size to their text).

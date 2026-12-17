@@ -2,6 +2,7 @@
 
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <vector>
 
 #include "esp_heap_caps.h"
@@ -15,11 +16,12 @@ namespace {
 
 constexpr const char* TAG = "backdrop";
 constexpr int kSize = 480;
-// The gradient is vertical, so a narrow strip tiled across the screen is
-// enough. Its width is a multiple of the dither pattern's 8, so the tiles
-// join seamlessly, and it's small enough to stay mostly in cache: a full
-// 480 x 480 image cost ~23 ms more per full-screen frame than a flat fill.
-constexpr int kStripW = 32;
+// The gradient is vertical, so a strip tiled across the screen is enough.
+// Its width is a multiple of the dither pattern's 8, so the tiles join
+// seamlessly. LVGL draws each tile separately, so narrow strips cost more:
+// for a full screen, a 32 px strip took 36 ms, 96 px 27 ms (90 KB), the
+// whole 480 px 22 ms (450 KB), against 14 ms for a flat fill.
+constexpr int kStripW = 96;
 
 // The gradient, from the design canvas. Dark themes: the top is the
 // background lifted to a slate (#101A1F over black) with 14% of the accent
@@ -132,7 +134,48 @@ void apply(lv_obj_t* screen, lv_color_t accent) {
     if (const lv_image_dsc_t* img = get(accent)) {
         lv_obj_set_style_bg_image_src(screen, img, 0);
         lv_obj_set_style_bg_image_tiled(screen, true, 0);
+        // The image covers the screen: don't fill it with the colour first
+        // (14 ms a full screen).
+        lv_obj_set_style_bg_opa(screen, LV_OPA_TRANSP, 0);
     }
+}
+
+lv_obj_t* bake(lv_obj_t* screen, lv_color_t accent, const std::function<void(const draw::Painter&)>& paint) {
+    const lv_image_dsc_t* strip = get(accent);
+    const size_t bytes = size_t(kSize) * kSize * 2;
+    auto* px = strip ? static_cast<uint16_t*>(heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM)) : nullptr;
+    if (!px) {
+        ESP_LOGE(TAG, "bake: out of memory (%u bytes)", unsigned(bytes));
+        apply(screen, accent);
+        return nullptr;
+    }
+    const auto* src = reinterpret_cast<const uint16_t*>(strip->data);
+    for (int y = 0; y < kSize; ++y) {
+        uint16_t* row = px + size_t(y) * kSize;
+        for (int x = 0; x < kSize; x += kStripW) std::memcpy(row + x, src + size_t(y) * kStripW, kStripW * 2);
+    }
+
+    // The image replaces the screen's own background (tiled or filled).
+    lv_obj_set_style_bg_image_src(screen, nullptr, 0);
+    lv_obj_set_style_bg_opa(screen, LV_OPA_TRANSP, 0);
+    lv_obj_t* canvas = lv_canvas_create(screen);
+    lv_canvas_set_buffer(canvas, px, kSize, kSize, LV_COLOR_FORMAT_RGB565);
+    lv_obj_set_pos(canvas, 0, 0);
+    lv_obj_set_clickable(canvas, false);
+    lv_layer_t layer;
+    lv_canvas_init_layer(canvas, &layer);
+    paint(draw::Painter{&layer, {0, 0}});
+    lv_canvas_finish_layer(canvas, &layer);
+
+    lv_obj_add_event_cb(
+        canvas,
+        [](lv_event_t* e) {
+            auto* c = static_cast<lv_obj_t*>(lv_event_get_target(e));
+            lv_image_cache_drop(lv_canvas_get_image(c));
+            heap_caps_free(lv_event_get_user_data(e));
+        },
+        LV_EVENT_DELETE, px);
+    return canvas;
 }
 
 void clear() {

@@ -6,6 +6,8 @@ CONFIG_IDF_TARGET="esp32s3"
 
 # CPU / flash
 CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
+# -O2, not the default -Og: LVGL's software renderer is ~20% faster.
+CONFIG_COMPILER_OPTIMIZATION_PERF=y
 CONFIG_ESPTOOLPY_FLASHMODE_QIO=y
 CONFIG_ESPTOOLPY_FLASHFREQ_80M=y
 CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
@@ -27,6 +29,8 @@ CONFIG_SPIRAM_RODATA=y
 # Data cache sizing recommended by Espressif for RGB panels with PSRAM frame buffers
 CONFIG_ESP32S3_DATA_CACHE_64KB=y
 CONFIG_ESP32S3_DATA_CACHE_LINE_64B=y
+# Code runs from PSRAM: a bigger instruction cache keeps LVGL's draw loops in it.
+CONFIG_ESP32S3_INSTRUCTION_CACHE_32KB=y
 
 # RGB LCD
 CONFIG_LCD_RGB_ISR_IRAM_SAFE=y
@@ -47,6 +51,10 @@ CONFIG_LV_USE_CLIB_MALLOC=y
 CONFIG_LV_USE_CLIB_STRING=y
 CONFIG_LV_USE_CLIB_SPRINTF=y
 CONFIG_LV_DEF_REFR_PERIOD=16
+# Circle masks for arcs and round corners, cached by radius. The default 4 is
+# fewer than one screen uses (ring, chrome, cones, discs), so they were
+# recomputed on every draw.
+CONFIG_LV_DRAW_SW_CIRCLE_CACHE_SIZE=16
 CONFIG_LV_DPI_DEF=220
 CONFIG_LV_USE_LOG=y
 CONFIG_LV_LOG_LEVEL_WARN=y

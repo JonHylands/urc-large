@@ -4,11 +4,14 @@
 //
 // The panel is RGB565, where a slow dark gradient would show as wide bands
 // (blue has only ~8 steps across it), so the gradient is rendered once per
-// accent with 8x8 ordered dithering, into a 32 x 480 strip (30 KB, PSRAM)
+// accent with 8x8 ordered dithering, into a 96 x 480 strip (90 KB, PSRAM)
 // that is tiled across the screen.
 #pragma once
 
+#include <functional>
+
 #include "lvgl.h"
+#include "ui/draw.h"
 
 namespace ui::backdrop {
 
@@ -18,6 +21,15 @@ const lv_image_dsc_t* get(lv_color_t accent);
 
 // Use it as `screen`'s background.
 void apply(lv_obj_t* screen, lv_color_t accent);
+
+// A full-screen image of the backdrop with `paint`'s drawing baked into it,
+// for a page whose background has parts that never change (the radar's
+// heading ring). It is opaque, so LVGL starts each redraw from it rather than
+// from the screen, and a redraw costs one copy instead of the gradient plus
+// every static shape on it. 450 KB of PSRAM, freed with the object. Painted
+// in screen coordinates. nullptr if out of memory (then the screen gets the
+// plain backdrop and `paint` is not called).
+lv_obj_t* bake(lv_obj_t* screen, lv_color_t accent, const std::function<void(const draw::Painter&)>& paint);
 
 // Free every gradient, so the next get() renders it for the current theme.
 // Only once no screen uses them: Navigator::rebuild_all() calls it after

@@ -7,6 +7,7 @@
 #include "esp_log.h"
 #include "lvgl_port.h"
 #include "ui/backdrop.h"
+#include "ui/sprites.h"
 #include "ui/theme.h"
 
 namespace ui {
@@ -37,19 +38,11 @@ constexpr int kArcBottom[2] = {60, 120};
 constexpr int32_t kArcWidth = 6;
 constexpr int kHoldHalfSpan = 50;  // degrees each side of 6 o'clock when full
 
+// A pre-rendered image, not an lv_arc: on the radar page, redrawing three
+// arc widgets under the turning heading ring cost 14 ms a frame.
 lv_obj_t* make_edge_arc(lv_obj_t* parent, const int angles[2]) {
-    lv_obj_t* arc = lv_arc_create(parent);
-    lv_obj_set_size(arc, kSize, kSize);
-    lv_obj_center(arc);
-    lv_arc_set_bg_angles(arc, angles[0], angles[1]);
-    lv_obj_remove_style(arc, nullptr, LV_PART_KNOB);
-    lv_obj_set_clickable(arc, false);
-    lv_obj_set_style_arc_width(arc, kArcWidth, LV_PART_MAIN);
-    lv_obj_set_style_arc_rounded(arc, true, LV_PART_MAIN);
-    lv_obj_set_style_arc_color(arc, palette().scroll, LV_PART_MAIN);
-    lv_obj_set_style_arc_opa(arc, LV_OPA_70, LV_PART_MAIN);
-    lv_obj_set_style_arc_opa(arc, LV_OPA_TRANSP, LV_PART_INDICATOR);
-    return arc;
+    return sprites::arc(parent, {kCenter, kCenter}, kSize / 2, kArcWidth, angles[0], angles[1], palette().scroll,
+                        LV_OPA_70, true);
 }
 
 lv_obj_t* make_chevron(lv_obj_t* parent, const char* symbol, lv_align_t align, int32_t x, int32_t y) {

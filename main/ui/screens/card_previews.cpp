@@ -85,11 +85,10 @@ CardPreview radar(comms::Robot& robot, const lv_image_dsc_t* body, int anchor_x,
         const lv_point_t o = off(c, 0, -8);
         const lv_color_t bg = mix(kConeBg, accent, 0.12f);
         for (int i = 0; i < 5; ++i) {
-            p.wedge(o, kAngles[i], kHalf, kLen, bg, LV_OPA_COVER);
+            p.wedge(o, kAngles[i], kHalf, kLen, bg);
             const float f = t.has_ranges ? std::fmin(t.ranges[i], kMaxMm) / kMaxMm : kPlaceholder[i];
             const float len = std::fmax(6.0f, kLen * f);
-            p.wedge(o, kAngles[i], kHalf, len, t.has_ranges ? accent : kConeBgEdge,
-                    t.has_ranges ? LV_OPA_40 : LV_OPA_COVER);
+            p.wedge(o, kAngles[i], kHalf, len, t.has_ranges ? mix(bg, accent, 0.4f) : kConeBgEdge);
             p.arc(o, int32_t(len), 3, kAngles[i] - kHalf, kAngles[i] + kHalf, t.has_ranges ? tint(accent) : kTickMinor);
         }
         if (body) {

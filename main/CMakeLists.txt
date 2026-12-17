@@ -8,6 +8,7 @@ idf_component_register(
         "ui/theme.cpp"
         "ui/images.cpp"
         "ui/backdrop.cpp"
+        "ui/sprites.cpp"
         "ui/nav/window.cpp"
         "ui/nav/navigator.cpp"
         "ui/screens/admin_window.cpp"

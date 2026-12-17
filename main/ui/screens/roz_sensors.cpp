@@ -326,7 +326,7 @@ private:
         const Palette& pal = palette();
         for (int i = 0; i < 5; ++i) {
             const float a = float(roz_topdown_geom::kSensors[i].angle);
-            p.wedge(origin(i), a, kConeHalf, kConeMax, kConeBg, LV_OPA_COVER);
+            p.wedge(origin(i), a, kConeHalf, kConeMax, kConeBg);
         }
         for (int i = 0; i < 5; ++i) {
             const float a = float(roz_topdown_geom::kSensors[i].angle);
@@ -339,7 +339,7 @@ private:
             const float mm = s().rng[i];
             const float r = std::min(mm, kRangeMaxMm) / kRangeMaxMm * kConeMax;
             const lv_color_t col = range_color(mm);
-            p.wedge(origin(i), a, kConeHalf, r, col, LV_OPA_50);
+            p.wedge(origin(i), a, kConeHalf, r, mix(kConeBg, col, 0.5f));  // 50% over the cone
             p.wedge_outline(origin(i), a, kConeHalf, r, col, 2);
             const float raw = std::min(s().raw[i], kRangeMaxMm) / kRangeMaxMm * kConeMax;
             p.arc(origin(i), int32_t(raw) + 1, 3, a - kConeHalf, a + kConeHalf, kText);
@@ -496,8 +496,7 @@ private:
         const lv_point_t c = {kC, kC};
         const float h = s().has_imu ? s().yaw : 0;
         // Yaw ring: the dial turns so Roz's yaw is under the index at the top.
-        p.arc(c, 226 + 12, 24, 0, 180, kRing);
-        p.arc(c, 226 + 12, 24, 180, 360, kRing);
+        p.ring(c, 226 + 12, 24, kRing);
         for (int d = 0; d < 360; d += 10) {
             const float a = float(d) - h;
             const bool major = d % 30 == 0;
@@ -576,7 +575,7 @@ private:
 
     void draw(const Painter& p) {
         const Palette& pal = palette();
-        for (int r = 50; r <= 150; r += 50) p.arc(kO, r + 1, 2, 0, 180, kRing), p.arc(kO, r + 1, 2, 180, 360, kRing);
+        for (int r = 50; r <= 150; r += 50) p.ring(kO, r + 1, 2, kRing);
         p.line({kO.x - 160, kO.y}, {kO.x + 160, kO.y}, kRing, 2);
         p.line({kO.x, kO.y - 160}, {kO.x, kO.y + 160}, kRing, 2);
         p.square(kO, 5, kText, 2);

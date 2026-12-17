@@ -35,8 +35,7 @@ Handoff notes for the next session. Delete or update as things get done.
   `kStrength` (2 = twice the canvas design, as Jon asked after seeing it on the board).
 - Generic drawing helpers moved from `roz_draw.h` to `main/ui/draw.h`.
 - Still open:
-  - The leaf windows (run, sensors, diagnostics) are still flat black. Jon wants to try the
-    gradient on them.
+  - The leaf windows (run, sensors, diagnostics) have the gradient too now.
   - The instrument colours now come from the theme. These are new, optional theme keys: `text`, `dim`,
     `panel`, `panel_edge`, `ring`, `tick`, `tick_minor` and `grid`. A theme that leaves them out
     gets a dark or a light set to match its background. `draw::kText` etc. are references
@@ -50,6 +49,32 @@ Handoff notes for the next session. Delete or update as things get done.
   - The Crawler's orange tint looks olive at double strength. Maybe tint warm accents less.
 - Desktop builds: ESP-IDF v5.5.7 at `~/esp/esp-idf`, `idf.py -B build-desktop`. The URC is on
   `/dev/ttyACM1` there, the GEEK on ACM0 (`tools/urc_console.py` defaults to ACM0).
+
+## Rendering performance (2026-12-16, desktop)
+
+The radar run page took ~124 ms to render each 200 ms refresh (63% of the LVGL core). It now takes
+about 24 ms while only the ranges change, 53 ms while turning and 74 ms for both; idle frames are a
+few ms. What mattered, measured on the board:
+
+- Build: `-O2` instead of `-Og`, a 32 KB instruction cache (code runs from PSRAM), and an LVGL
+  circle-mask cache of 16 rather than 4. Together about 35% off every frame. They are in
+  `sdkconfig.defaults`; the untracked `sdkconfig` was edited to match (or delete it and rebuild).
+- Invalidate only what changed: `draw::set_text` and the `set_*_color` setters leave an object alone
+  if the value is the same (LVGL redraws it otherwise), and `draw::invalidate_ring` marks just an
+  annulus. LVGL keeps only 32 dirty areas (`LV_INV_BUF_SIZE`, hard-coded); past that it redraws the
+  whole screen.
+- LVGL redraws each dirty area separately and runs every draw callback for each. A draw task that
+  misses the area still costs a malloc and a dispatch, so `draw::Painter` now skips anything
+  outside the layer's clip area.
+- Arcs are expensive (masks per pixel). Static ones are better baked: `backdrop::bake` renders the
+  gradient plus a page's static shapes (the radar's ring band and cone backgrounds) into one
+  full-screen image, and `ui/sprites.*` pre-renders the navigator's edge arcs (14 ms a frame as
+  lv_arc widgets). `Painter::ring` draws full rings as a circle border, half the cost of arcs.
+- Backdrop: the strip is 96 px wide (LVGL draws each tile separately: 32 px cost 36 ms a full
+  screen, 96 px 27 ms) and the screen no longer fills its colour under it (14 ms).
+- Per full screen, for reference: flat fill 14 ms, RGB565 image 22 ms, tiled 96 px strip 27 ms.
+- Not done yet: the SENSORS page's yaw ring and the map and body run pages still redraw
+  everything each refresh, and could use the same treatment.
 
 ## The SENSORS protocol (Roz, between missions)
 

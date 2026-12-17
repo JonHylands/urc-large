@@ -78,8 +78,7 @@ inline void draw_attitude(const Painter& p, lv_point_t c, int32_t R, float pitch
         p.line({int32_t(mx - dx * half), int32_t(my - dy * half)}, {int32_t(mx + dx * half), int32_t(my + dy * half)},
            kText, 2);
     }
-    p.arc(c, R + 4, 4, 0, 180, kTickMinor);
-    p.arc(c, R + 4, 4, 180, 360, kTickMinor);
+    p.ring(c, R + 4, 4, kTickMinor);
     // The fixed aircraft symbol.
     p.line({c.x - 44, c.y}, {c.x - 14, c.y}, pal.title, 4);
     p.line({c.x - 14, c.y}, {c.x - 6, c.y + 8}, pal.title, 4);

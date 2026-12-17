@@ -267,9 +267,25 @@ public:
     using RunPage::RunPage;
 
 protected:
+    // Redraw only what changed: the heading ring when the heading or the
+    // target's bearing moves by a degree, the cones (their own small box)
+    // when a range moves by a pixel, and labels and styles when their value
+    // changes. Invalidating the whole screen every refresh cost ~90 ms a frame.
     void build_page(lv_obj_t* scr) override {
         const Palette& pal = palette();
-        canvas_ = make_canvas(scr, &RadarPage::draw_cb, this);
+        // The ring's band and the cones' backgrounds never change: bake them
+        // into the backdrop, so redrawing the ticks or a range doesn't
+        // redraw them too.
+        backdrop::bake(scr, kRoz, [](const Painter& p) {
+            p.ring({kC, kC}, kRingR + kRingWidth / 2, kRingWidth, kRing);
+            for (int i = 0; i < 5; ++i) {
+                p.wedge(sensor_at(i), float(roz_topdown_geom::kSensors[i].angle), kConeHalf, kConeMax, kConeBg);
+            }
+        });
+        ring_ = make_canvas(scr, &RadarPage::draw_ring_cb, this);
+        cones_ = make_canvas(scr, &RadarPage::draw_cones_cb, this);
+        lv_obj_set_size(cones_, kConesW, kConesH);
+        lv_obj_set_pos(cones_, kConesX, kConesY);
 
         lv_obj_t* img = lv_image_create(scr);
         lv_image_set_src(img, &roz_topdown);
@@ -282,6 +298,7 @@ protected:
         lv_obj_align(nav_, LV_ALIGN_TOP_MID, 0, 76);
 
         target_ = make_label(scr, &lv_font_montserrat_14, pal.title);
+        lv_label_set_recolor(target_, true);
         for (auto& l : range_labels_) {
             l = make_label(scr, &lv_font_montserrat_14, pal.good);
             lv_obj_set_style_bg_color(l, pal.background, 0);
@@ -311,28 +328,33 @@ protected:
             lv_obj_set_style_bg_opa(bars_[i], LV_OPA_COVER, 0);
             lv_obj_set_clickable(bars_[i], false);
         }
+        drawn_heading_ = kNone;  // a fresh screen draws everything
+        for (int& px : drawn_cones_) px = kNone - 1;
     }
 
     void refresh_page() override {
         const Palette& pal = palette();
         const comms::Telemetry& tm = t();
+        char buf[64];
 
         if (tm.has_heading) {
-            lv_label_set_text_fmt(heading_, "%d\xC2\xB0", int(std::lround(wrap360(tm.heading))) % 360);
+            std::snprintf(buf, sizeof(buf), "%d\xC2\xB0", int(std::lround(wrap360(tm.heading))) % 360);
+            set_text(heading_, buf);
         } else {
-            lv_label_set_text(heading_, "---");
+            set_text(heading_, "---");
         }
-        lv_label_set_text(nav_, tm.nav.empty() ? "" : tm.nav.c_str());
+        set_text(nav_, tm.nav.c_str());
 
         // Target: name and distance beside its marker on the ring.
         const bool target = has_target(tm) && tm.has_pos && tm.has_heading;
         lv_obj_set_hidden(target_, !target);
+        int marker = kNone;
         if (target) {
             const float rel = bearing_deg(tm.x, tm.y, tm.tx, tm.ty) - tm.heading;
             const float dist = std::hypot(tm.tx - tm.x, tm.ty - tm.y);
             const std::string name = tm.target_name.empty() ? "TARGET" : tm.target_name;
-            lv_label_set_text_fmt(target_, "%s\n#ECEFF1 %s#", name.c_str(), metres_text(dist).c_str());
-            lv_label_set_recolor(target_, true);
+            std::snprintf(buf, sizeof(buf), "%s\n#ECEFF1 %s#", name.c_str(), metres_text(dist).c_str());
+            set_text(target_, buf);
             // The marker sits at the true bearing; the label keeps out of the
             // heading readout (top) and the status pill (bottom).
             float at = wrap360(rel);
@@ -341,21 +363,37 @@ protected:
             const float mag = std::fabs(at);
             const float label_at = side * (mag < 40 ? 40 : mag > 130 ? 130 : mag);
             place(target_, polar({kC, kC}, label_at, 178));
+            marker = int(std::lround(wrap360(rel))) % 360;
         }
 
-        // Range numbers at the end of each cone.
+        // The ring turns with the heading; redraw it when that or the marker moves.
+        const int heading = tm.has_heading ? int(std::lround(wrap360(tm.heading))) % 360 : 0;
+        if (heading != drawn_heading_ || marker != drawn_marker_) {
+            drawn_heading_ = heading;
+            drawn_marker_ = marker;
+            invalidate_ring(ring_, {kC, kC}, kRingInner, 240);
+        }
+
+        // Range numbers at the end of each cone; the cones when one moves a pixel.
+        bool cones_changed = false;
         for (int i = 0; i < 5; ++i) {
             lv_obj_t* l = range_labels_[i];
             lv_obj_set_hidden(l, !tm.has_ranges);
+            const int px = tm.has_ranges ? int(std::lround(cone_px(tm.ranges[i]))) : kNone;
+            if (px != drawn_cones_[i]) {
+                drawn_cones_[i] = px;
+                cones_changed = true;
+            }
             if (!tm.has_ranges) continue;
             const auto& s = roz_topdown_geom::kSensors[i];
             const float mm = tm.ranges[i];
-            lv_label_set_text(l, mm_text(mm).c_str());
-            lv_obj_set_style_text_color(l, range_color(mm), 0);
+            set_text(l, mm_text(mm).c_str());
+            set_text_color(l, range_color(mm));
             float r = std::min(mm, kRangeMaxMm) / kRangeMaxMm * kConeMax + 16;
             if (s.angle == -90 || s.angle == 90) r = std::max(r, 64.0f);  // clear of the legs
             place(l, polar(sensor_at(i), float(s.angle), r));
         }
+        if (cones_changed) lv_obj_invalidate(cones_);
 
         // Status pill and power row (hidden behind the pause overlay).
         const bool paused = session().paused();
@@ -364,37 +402,53 @@ protected:
         for (auto* b : bars_) lv_obj_set_hidden(b, paused);
         const lv_color_t col = paused ? pal.alert : pal.good;
         const int64_t s = session().elapsed_ms() / 1000;
-        lv_label_set_text_fmt(status_, "%s   %02d:%02d", paused ? "PAUSED" : "RUNNING", int(s / 60), int(s % 60));
-        lv_obj_set_style_text_color(status_, col, 0);
-        lv_obj_set_style_border_color(pill_, col, 0);
-        lv_obj_set_style_bg_color(pill_, lv_color_mix(col, palette().background, 28), 0);
+        std::snprintf(buf, sizeof(buf), "%s   %02d:%02d", paused ? "PAUSED" : "RUNNING", int(s / 60), int(s % 60));
+        set_text(status_, buf);
+        set_text_color(status_, col);
+        set_border_color(pill_, col);
+        set_bg_color(pill_, lv_color_mix(col, palette().background, 28));
 
         // Power and link.
         char rv[24] = "--";
         if (tm.has_volts) std::snprintf(rv, sizeof(rv), "%.1fV", tm.volts);
-        lv_label_set_text_fmt(power_, "ROZ #4CAF50 %s#   URC #4CAF50 %.2fV#", rv, session().urc_volts());
+        std::snprintf(buf, sizeof(buf), "ROZ #4CAF50 %s#   URC #4CAF50 %.2fV#", rv, session().urc_volts());
+        set_text(power_, buf);
         lv_obj_update_layout(power_);
         const int bars = link_bars();
         const int32_t bx = lv_obj_get_x(power_) + lv_obj_get_width(power_) + 10;
         for (int i = 0; i < 3; ++i) {
             lv_obj_set_pos(bars_[i], bx + i * 7, 432 + 14 - (5 + 4 * i));
-            lv_obj_set_style_bg_color(bars_[i], i < bars ? pal.good : (paused ? kTickMinor : pal.alert), 0);
+            set_bg_color(bars_[i], i < bars ? pal.good : (paused ? kTickMinor : pal.alert));
         }
-
-        lv_obj_invalidate(canvas_);
     }
 
 private:
+    static constexpr int kNone = -1000;
+    // The cones' box: every cone at full range, outlines and the obstacle arcs.
+    static constexpr int32_t kConesX = 98, kConesY = 138, kConesW = 284, kConesH = 186;
+    // The ring's inner edge, inside the degree marks (r 203, so down to ~191)
+    // and the target marker.
+    static constexpr int32_t kRingInner = 188;
+
+    static float cone_px(float mm) { return std::max(std::min(mm, kRangeMaxMm) / kRangeMaxMm * kConeMax, 3.0f); }
+
     static lv_point_t sensor_at(int i) {
         const auto& s = roz_topdown_geom::kSensors[i];
         return {kHeadX + int32_t(std::lround(s.dx)), kHeadY + int32_t(std::lround(s.dy))};
     }
 
-    static void draw_cb(lv_event_t* e) {
-        static_cast<RadarPage*>(lv_event_get_user_data(e))->draw(painter_for(e));
+    static void draw_ring_cb(lv_event_t* e) {
+        static_cast<RadarPage*>(lv_event_get_user_data(e))->draw_ring(painter_for(e));
+    }
+    static void draw_cones_cb(lv_event_t* e) {
+        // Draw in screen coordinates: shift the origin back by the box's position.
+        Painter p = painter_for(e);
+        p.o.x -= kConesX;
+        p.o.y -= kConesY;
+        static_cast<RadarPage*>(lv_event_get_user_data(e))->draw_cones(p);
     }
 
-    void draw(const Painter& p) {
+    void draw_ring(const Painter& p) {
         const Palette& pal = palette();
         const comms::Telemetry& tm = t();
         const lv_point_t c = {kC, kC};
@@ -402,8 +456,6 @@ private:
         // Heading ring: it turns so Roz's heading is at the top. Roz's yaw is
         // relative to where it started, so the ring is marked in degrees, not N/E/S/W.
         const float h = tm.has_heading ? tm.heading : 0;
-        p.arc(c, kRingR + kRingWidth / 2, kRingWidth, 0, 180, kRing);  // in halves: a full circle's
-        p.arc(c, kRingR + kRingWidth / 2, kRingWidth, 180, 360, kRing);  // ends would round to one angle
         for (int deg = 0; deg < 360; deg += 10) {
             const bool major = deg % 30 == 0;
             const float a = float(deg) - h;
@@ -413,7 +465,7 @@ private:
         for (int i = 0; i < 4; ++i) {
             // Not where they'd sit on the heading readout or the power row.
             const float a = wrap360(float(i * 90) - h);
-            if (a < 22 || a > 338 || (a > 150 && a < 210)) continue;
+            if (a < 22 || a > 338 || (a > 136 && a < 224)) continue;
             p.text(polar(c, a, 203), kMarks[i], &lv_font_montserrat_14, i == 0 ? pal.alert : kTickMajor);
         }
         // Index: Roz's heading, just inside the ring (the page dots sit on the ring).
@@ -427,20 +479,19 @@ private:
             p.triangle(tip, l, r, pal.title);
             p.triangle(back, l, r, pal.title);
         }
+    }
 
-        // Range cones from the sensors on Roz's head.
-        for (int i = 0; i < 5; ++i) {
-            const float a = float(roz_topdown_geom::kSensors[i].angle);
-            p.wedge(sensor_at(i), a, kConeHalf, kConeMax, kConeBg, LV_OPA_COVER);
-        }
+    void draw_cones(const Painter& p) {
+        const Palette& pal = palette();
+        const comms::Telemetry& tm = t();
+        // Range cones from the sensors on Roz's head (their backgrounds are baked).
         for (int i = 0; i < 5; ++i) {
             const lv_point_t o = sensor_at(i);
             const float a = float(roz_topdown_geom::kSensors[i].angle);
             if (tm.has_ranges) {
-                const float mm = std::min(tm.ranges[i], kRangeMaxMm);
-                const float r = std::max(mm / kRangeMaxMm * kConeMax, 3.0f);
+                const float r = cone_px(tm.ranges[i]);
                 const lv_color_t col = range_color(tm.ranges[i]);
-                p.wedge(o, a, kConeHalf, r, col, LV_OPA_50);
+                p.wedge(o, a, kConeHalf, r, mix(kConeBg, col, 0.5f));  // 50% over the cone
                 p.wedge_outline(o, a, kConeHalf, r, col, 2);
             } else {
                 p.wedge_outline(o, a, kConeHalf, kConeMax, kConeBgEdge, 1);
@@ -450,7 +501,8 @@ private:
         }
     }
 
-    lv_obj_t* canvas_ = nullptr;
+    lv_obj_t* ring_ = nullptr;
+    lv_obj_t* cones_ = nullptr;
     lv_obj_t* heading_ = nullptr;
     lv_obj_t* nav_ = nullptr;
     lv_obj_t* target_ = nullptr;
@@ -459,6 +511,9 @@ private:
     lv_obj_t* status_ = nullptr;
     lv_obj_t* power_ = nullptr;
     lv_obj_t* bars_[3] = {};
+    int drawn_heading_ = kNone;
+    int drawn_marker_ = kNone;
+    int drawn_cones_[5] = {kNone - 1, kNone - 1, kNone - 1, kNone - 1, kNone - 1};
 };
 
 // ---------------------------------------------------------------------------
