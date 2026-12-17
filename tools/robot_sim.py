@@ -58,16 +58,23 @@ def _m(name, desc, screen=None, steps=None):
 
 
 CATALOG = {
-    "roz": [
+    "roz": [  # Normal and Tests as in ../Roz/python/roz/navigators.py; Calibration is made up
         {"name": "Normal", "accent": "2196F3",
          "desc": "Roz's walking missions. Each starts paused: tap the run screen to go.",
          "missions": [
-             _m("Wander", "Walks forward and turns away from anything in front, for as long as you let it."),
-             _m("Quick Trip", "Walks out to an end zone 3.5 m ahead, turns around and walks back to the start."),
-             _m("Simple", "The simplest navigator: walk, and stop for obstacles."),
-             _m("Straight", "Walks straight ahead, holding its heading, to test the gait and the IMU."),
-             _m("Sidestep", "Steps sideways around obstacles instead of turning."),
-             _m("Lidar Scan", "Stands still and turns on the spot, scanning its surroundings with the range sensors."),
+             _m("Wander", "Wanders forwards, veering away from obstacles at the sides and turning in place at "
+                          "ones in front, for as long as you let it."),
+             _m("Quick Trip", "Walks 4.63 m along its starting heading, turns around, and walks back to the start."),
+         ]},
+        {"name": "Tests", "accent": "26A69A",
+         "desc": "Bench tests, for checking the gait, the IMU and the sensors.",
+         "missions": [
+             _m("Simple", "Turns in place: handy for checking the gait and the IMU."),
+             _m("Straight", "Walks straight ahead, ramping up to full speed."),
+             _m("Sidestep", "Steps sideways at the escape speed, to check which way positive side speed "
+                            "moves the body."),
+             _m("Lidar Scan", "Stands, then shifts the body forward and turns the head to one side, ready to "
+                              "scan. Unfinished: it stops once the body has shifted."),
          ]},
         {"name": "Calibration", "accent": "FFC107",
          "desc": "Setting up Roz's sensors. Results are saved on the robot.",
@@ -308,7 +315,7 @@ class Roz(Robot):
             self.running, self.paused = True, True
             self.reset()
             if self.mission != "Wander":
-                # Quick Trip and friends: out to an end zone 3.5 m ahead, then back
+                # Quick Trip and friends: out to an end zone 3.5 m ahead, then back (the real one: 4.63 m)
                 self.targets = [("End Zone", 3500.0, 0.0), ("Start Zone", 0.0, 0.0)]
             print(f"   mission {self.mission!r}: waiting, paused")
         elif kind == "MISSION-ENDED":

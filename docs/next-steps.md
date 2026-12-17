@@ -114,12 +114,15 @@ The robot owns what it can do, and the URC owns how it's shown. The protocol is 
   it's closed (`Navigator::set_modal`).
 - `MISSION-STARTED` now also carries `cat`.
 - **Tested:** all of this end to end with `tools/robot_sim.py roz` through the GEEK. The
-  simulator has Normal and Calibration categories, a fake 12 s IMU calibration, and a
-  mission with an unknown screen.
+  simulator mirrors Roz's Normal and Tests, and adds a made-up Calibration category (a fake
+  12 s IMU calibration, and a mission with an unknown screen).
 - **Still to do:**
   - Pendu and the Crawler: their code doesn't answer yet, so they show Sample only.
-  - Roz: done in `../Roz/python/roz` (urc.py and navigators.py), but needs testing on the
-    robot, with its bridge updated first.
+  - Roz: done in `../Roz/python/roz` (navigators.py `MISSION_CATEGORIES`; commit fdfb73c).
+    Its categories are Normal (Wander, Quick Trip) and Tests (Simple, Straight, Sidestep,
+    Lidar Scan). It needs testing on the robot, with its bridge updated first. Calibration
+    waits for the BNO085 head: `RozIMUCalibrationNavigator` exists but isn't offered yet,
+    and would need to send `calib` packets.
 
 ## Long packets (2026-12-16)
 
