@@ -341,7 +341,7 @@ export class Navigator {
       switch (type) {
         case Transition.Next: at(from, -SIZE * e, 0); at(to, SIZE * (1 - e), 0); break;
         case Transition.Previous: at(from, SIZE * e, 0); at(to, -SIZE * (1 - e), 0); break;
-        case Transition.Push: at(from, 0, 0); at(to, 0, -SIZE * (1 - e)); break;
+        case Transition.Push: at(from, 0, 0); at(to, 0, SIZE * (1 - e)); break;   // comes up from below (Jon)
         case Transition.Pop: at(to, 0, 0); at(from, 0, -SIZE * e); break;   // leaves the way the swipe went (up)
       }
       if (f >= 1) this.anim = null;

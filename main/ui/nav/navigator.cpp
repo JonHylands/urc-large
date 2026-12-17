@@ -158,7 +158,7 @@ void Navigator::show(Window* old_window, Transition t) {
     switch (t) {
         case Transition::Next:     anim = LV_SCREEN_LOAD_ANIM_MOVE_LEFT; break;
         case Transition::Previous: anim = LV_SCREEN_LOAD_ANIM_MOVE_RIGHT; break;
-        case Transition::Push:     anim = LV_SCREEN_LOAD_ANIM_OVER_TOP; break;
+        case Transition::Push:     anim = LV_SCREEN_LOAD_ANIM_OVER_BOTTOM; break;   // comes up from below (Jon)
         case Transition::Pop:      anim = LV_SCREEN_LOAD_ANIM_OUT_TOP; break;   // leaves the way the swipe went (up)
         case Transition::None:     break;
     }
