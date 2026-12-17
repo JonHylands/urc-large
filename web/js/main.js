@@ -23,12 +23,22 @@ const ctx = canvas.getContext('2d');
 const nav = Navigator.get();
 let scale = 1;
 
+// The canvas covers the whole window, so touches around the circle count too
+// (a swipe up may start below it). The circle sits in the middle, just inside
+// the window's shorter side, with a faint ring around it to show its edge.
+const MARGIN_CSS = 10;
+let originX = 0, originY = 0; // the circle's box in canvas pixels
 function fit() {
-  const css = Math.floor(Math.min(window.innerWidth, window.innerHeight));
+  const w = window.innerWidth, h = window.innerHeight;
   const dpr = window.devicePixelRatio || 1;
-  canvas.style.width = canvas.style.height = css + 'px';
-  canvas.width = canvas.height = Math.round(css * dpr);
-  scale = canvas.width / SIZE;
+  canvas.style.width = w + 'px';
+  canvas.style.height = h + 'px';
+  canvas.width = Math.round(w * dpr);
+  canvas.height = Math.round(h * dpr);
+  const css = Math.max(100, Math.floor(Math.min(w, h)) - 2 * MARGIN_CSS);
+  scale = (css * dpr) / SIZE;
+  originX = (canvas.width - css * dpr) / 2;
+  originY = (canvas.height - css * dpr) / 2;
   nav.invalidate();
 }
 
@@ -63,7 +73,13 @@ function frame(now) {
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.fillStyle = '#000';
       ctx.fillRect(0, 0, canvas.width, canvas.height);
-      ctx.setTransform(scale, 0, 0, scale, 0, 0);
+      ctx.setTransform(scale, 0, 0, scale, originX, originY);
+      // The edge of the URC's screen.
+      ctx.beginPath();
+      ctx.arc(CENTER, CENTER, SIZE / 2 + 4, 0, 2 * Math.PI);
+      ctx.lineWidth = 2.5;
+      ctx.strokeStyle = 'rgba(190, 190, 190, 0.55)';
+      ctx.stroke();
       ctx.save();
       ctx.beginPath();
       ctx.arc(CENTER, CENTER, SIZE / 2, 0, 2 * Math.PI);
@@ -90,7 +106,8 @@ function frame(now) {
 
 function toScreen(e) {
   const r = canvas.getBoundingClientRect();
-  return { x: ((e.clientX - r.left) * SIZE) / r.width, y: ((e.clientY - r.top) * SIZE) / r.height };
+  const px = canvas.width / r.width; // canvas pixels per CSS pixel
+  return { x: ((e.clientX - r.left) * px - originX) / scale, y: ((e.clientY - r.top) * px - originY) / scale };
 }
 
 let pointer = null; // only one finger at a time, as on the URC

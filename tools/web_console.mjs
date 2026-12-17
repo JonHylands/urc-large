@@ -18,7 +18,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const PORT = Number(process.env.URC_CDP_PORT || 9333); // one Chrome (and page) per port
-const SIZE = Number(process.env.URC_SIZE || 480);
+// URC_SIZE: the window, e.g. 480 (square) or 412x915 (a phone, portrait).
+const [WIDTH, HEIGHT = WIDTH] = String(process.env.URC_SIZE || 480).split('x').map(Number);
 
 async function version() {
   try {
@@ -34,7 +35,7 @@ async function ensureChrome() {
   mkdirSync(dir, { recursive: true });
   const chrome = spawn('google-chrome', [
     '--headless=new', '--disable-gpu', '--no-sandbox', '--hide-scrollbars', `--remote-debugging-port=${PORT}`,
-    `--user-data-dir=${dir}`, `--window-size=${SIZE},${SIZE}`, 'about:blank',
+    `--user-data-dir=${dir}`, `--window-size=${WIDTH},${HEIGHT}`, 'about:blank',
   ], { detached: true, stdio: 'ignore' });
   chrome.unref();
   for (let i = 0; i < 50; i++) {
@@ -74,7 +75,7 @@ async function evaluate(p, expr) {
 }
 
 async function snap(p, file) {
-  const r = await p.send('Page.captureScreenshot', { format: 'png', clip: { x: 0, y: 0, width: SIZE, height: SIZE, scale: 1 } });
+  const r = await p.send('Page.captureScreenshot', { format: 'png', clip: { x: 0, y: 0, width: WIDTH, height: HEIGHT, scale: 1 } });
   writeFileSync(file, Buffer.from(r.result.data, 'base64'));
   console.log(file);
 }
@@ -91,7 +92,7 @@ async function main() {
   }
   await ensureChrome();
   const p = await page();
-  await p.send('Emulation.setDeviceMetricsOverride', { width: SIZE, height: SIZE, deviceScaleFactor: 1, mobile: false });
+  await p.send('Emulation.setDeviceMetricsOverride', { width: WIDTH, height: HEIGHT, deviceScaleFactor: 1, mobile: false });
   try {
     if (cmd === 'open') {
       await p.send('Page.navigate', { url: args[0] || 'http://localhost:8090/' });

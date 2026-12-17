@@ -84,6 +84,8 @@ Differences from the URC:
   instead of the URC's hardware checks.
 - A press that moves more than 24 px is no longer a tap. On the URC only leaving
   the button cancels it.
+- The page around the circle counts too. A faint ring marks the screen's edge, and a swipe up
+  can start anywhere below the circle. Presses off the circle never reach a window.
 
 The files are plain ES modules with no build step. `img/roz_*.png` and
 `js/roz_geom.js` come from `tools/make_roz_topdown.py --web`. The photos are copies of

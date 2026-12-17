@@ -391,8 +391,14 @@ export class Navigator {
       if (pt.x >= SIZE - SIDE_ZONE) return Edge.Right;
     }
     if (back && pt.y >= SIZE - BOTTOM_ZONE && Math.abs(pt.x - CENTER) < BOTTOM_HALF_SPAN) return Edge.Bottom;
+    // The web URC's canvas reaches past the circle: a swipe up may start
+    // anywhere below it (the bottom of the round screen is hard to hit).
+    if (back && pt.y >= SIZE && Math.abs(pt.x - CENTER) < CENTER) return Edge.Bottom;
     return Edge.None;
   }
+
+  // Off the round screen.
+  outside(pt) { return Math.hypot(pt.x - CENTER, pt.y - CENTER) > CENTER + 6; }
 
   pointerDown(pt) {
     const w = this.current();
@@ -400,7 +406,8 @@ export class Navigator {
     this.tracking = true;
     this.start = pt;
     this.edge = this.modal ? Edge.None : this.edgeAt(pt);
-    this.owned = this.edge !== Edge.None && w.ownsEdgePresses();
+    // A press off the screen is only ever a swipe: the window never sees it.
+    this.owned = (this.edge !== Edge.None && w.ownsEdgePresses()) || this.outside(pt);
     if (!this.owned) w.press(pt);
   }
 
