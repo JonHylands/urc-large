@@ -108,4 +108,8 @@ ChainPtr make_roz_sensors(board::Board& b, comms::Robot& robot);
 // there moves through the others. See roz_servos.cpp.
 ChainPtr make_roz_servos(board::Board& b, comms::Robot& robot);
 
+// Roz's POWER screen: the servo bus voltage and power source, and a button
+// that shuts Roz's Pi down (asking twice). See roz_power.cpp.
+ChainPtr make_roz_power(board::Board& b, comms::Robot& robot);
+
 }  // namespace ui

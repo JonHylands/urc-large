@@ -175,6 +175,14 @@ export function servoRing(robot, count) {
   };
 }
 
+// A power symbol (POWER).
+export function power() {
+  return (p, c, accent) => {
+    p.arc(c, 70, 14, 35, 325, accent, 255, true); // open at the top
+    p.line(off(c, 0, -84), off(c, 0, -18), tint(accent), 14);
+  };
+}
+
 export function response() {
   return (p, c, accent) => {
     const X0 = -84, X1 = 84, BASE = 44, UNIT = 72;

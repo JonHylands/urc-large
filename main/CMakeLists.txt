@@ -25,6 +25,7 @@ idf_component_register(
         "ui/screens/roz_run.cpp"
         "ui/screens/roz_sensors.cpp"
         "ui/screens/roz_servos.cpp"
+        "ui/screens/roz_power.cpp"
         "ui/images/roz_topdown.c"
         "ui/images/roz_pose_core.c"
         "ui/images/roz_pose_head.c"

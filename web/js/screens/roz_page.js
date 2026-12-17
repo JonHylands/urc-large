@@ -104,6 +104,10 @@ export class SensorSession {
 
   onPacket(p) {
     const s = this.s;
+    if (p.type === 'shutdown') { // Roz's answer to the POWER screen's SHUTDOWN
+      this.shutdown = { seconds: typeof p.s === 'number' ? p.s : 20, at: performance.now() };
+      return;
+    }
     if (p.type === 'sensors') {
       let v;
       if ((v = nums(p, 'rng', 5))) {
@@ -239,7 +243,7 @@ export class SensorPage extends Window {
   paint(p) {
     backdrop.paint(p.ctx, ROZ);
     this.paintPage(p);
-    if (!this.session.fresh()) {
+    if (!this.session.fresh() && this.waitingY() !== false) {
       drawText(p.ctx, 'waiting for Roz...', 240, this.waitingY(), { size: 14, color: palette.warning, valign: 'top' });
     }
   }

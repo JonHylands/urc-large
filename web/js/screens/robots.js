@@ -8,9 +8,10 @@ import { Link } from '../link.js';
 import * as backdrop from '../backdrop.js';
 import * as images from '../images.js';
 import { topdown } from '../roz_geom.js';
-import { makeCardChain, radar, servoRing, response, gauge, linkStatus, hottestStatus, todoStatus } from './cards.js';
+import { makeCardChain, radar, servoRing, power, response, gauge, linkStatus, hottestStatus, todoStatus } from './cards.js';
 import { MissionMenu } from './missions.js';
 import { makeRozSensors, makeRozServos } from './roz_sensors.js';
+import { makeRozPower } from './roz_power.js';
 
 const BADGE = 260;
 
@@ -80,6 +81,7 @@ export function buildRobotChain() {
       { label: 'SENSORS', action: () => nav.push(makeRozSensors(roz)),
         preview: radar(roz, images.rozTopdown, topdown.anchorX, topdown.anchorY), status: linkStatus(roz) },
       { label: 'SERVOS', action: () => nav.push(makeRozServos(roz)), preview: servoRing(roz, 16), status: hottestStatus(roz) },
+      { label: 'POWER', action: () => nav.push(makeRozPower(roz)), preview: power(), status: linkStatus(roz) },
     ], () => rozMissions.opened()),
     new RobotWindow('TTROBOT', images.photos.TTROBOT, green, []),
   ]);

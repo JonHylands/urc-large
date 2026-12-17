@@ -176,6 +176,13 @@ CardPreview gauge() {
     };
 }
 
+CardPreview power() {
+    return [](const Painter& p, lv_point_t c, lv_color_t accent) {
+        p.arc(c, 70, 14, 35, 325, accent, LV_OPA_COVER, true);  // open at the top
+        p.line(off(c, 0, -84), off(c, 0, -18), tint(accent), 14);
+    };
+}
+
 // ---- status lines ----
 
 CardStatusFn link_status(comms::Robot& robot) {

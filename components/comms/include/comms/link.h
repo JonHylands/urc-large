@@ -31,6 +31,10 @@
 //                   answer), l: [16] load percent}  2 Hz, or servos_ms
 //                   (servo ids 1..16; about 300 bytes, so two fragments)
 //
+// Roz's POWER screen (the SENSORS stream, and):
+//   URC -> robot   {"type": "SHUTDOWN"}   end any mission, torque off, halt the Pi
+//   robot -> URC   {"type": "shutdown", "s": 20}   halting: safe to cut power in s seconds
+//
 // Packets arrive in the WiFi task and are queued; poll() (run from an LVGL
 // timer) applies them, so everything else here is used from the LVGL task.
 #pragma once

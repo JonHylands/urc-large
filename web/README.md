@@ -69,6 +69,7 @@ options: `?server=http://host:8080` (a robot server other than the page's) and
 | `roz_draw.h`, `roz_page.h`        | `screens/roz_draw.js`, `screens/roz_page.js` |
 | `roz_run.*`                       | `screens/roz_run.js`        |
 | `roz_sensors.*`, `roz_servos.cpp` | `screens/roz_sensors.js`, `screens/roz_servos.js` |
+| `roz_power.cpp` | `screens/roz_power.js` |
 | `calibrate_run.*`                 | `screens/calibrate_run.js`  |
 
 A change to a screen on the URC wants the same change here.

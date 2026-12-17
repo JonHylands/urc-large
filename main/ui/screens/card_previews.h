@@ -23,6 +23,8 @@ CardPreview servo_ring(comms::Robot& robot, int count);
 CardPreview response();
 // A speed gauge (MOTORS).
 CardPreview gauge();
+// A power symbol (POWER).
+CardPreview power();
 
 // ---- status lines ----
 // Online and the robot's battery, or how long since it was heard.

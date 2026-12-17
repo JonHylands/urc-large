@@ -97,6 +97,9 @@ protected:
         lv_obj_align(waiting_, LV_ALIGN_TOP_MID, 0, 62);
     }
 
+    // Whether "waiting for Roz..." shows while nothing comes (the POWER page: not once Roz is halting).
+    virtual bool show_waiting() const { return true; }
+
     SensorSession& session() { return *session_; }
     std::shared_ptr<SensorSession> session_ptr() const { return session_; }
     const RozSensors& s() const { return session_->sensors(); }
@@ -113,7 +116,7 @@ protected:
 
     void refresh() {
         if (!built()) return;
-        lv_obj_set_hidden(waiting_, session_->fresh());
+        lv_obj_set_hidden(waiting_, session_->fresh() || !show_waiting());
         refresh_page();
     }
 
