@@ -211,6 +211,16 @@ struct Painter {
         lv_draw_triangle(layer, &d);
     }
 
+    // A one-pixel-high fill from x0 to x1 (inclusive) on row y.
+    void span(int32_t x0, int32_t x1, int32_t y, lv_color_t col) const {
+        const lv_area_t a = {x0 + o.x, y + o.y, x1 + o.x, y + o.y};
+        if (!visible(a)) return;
+        lv_draw_rect_dsc_t d;
+        lv_draw_rect_dsc_init(&d);
+        d.bg_color = col;
+        lv_draw_rect(layer, &d, &a);
+    }
+
     void disc(lv_point_t c, int32_t r, lv_color_t fill, lv_opa_t opa = LV_OPA_COVER, int32_t border = 0,
               lv_color_t border_col = lv_color_black()) const {
         const lv_point_t p = at(c);

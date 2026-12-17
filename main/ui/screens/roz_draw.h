@@ -63,18 +63,29 @@ inline void draw_attitude(const Painter& p, lv_point_t c, int32_t R, float pitch
     const float mx = c.x + nx * off, my = c.y + ny * off;    // horizon centre: nose up lowers it
     const float d = (mx - c.x) * nx + (my - c.y) * ny;       // distance of the line from the centre
     if (d < R) {
-        const float half = std::sqrt(std::max(0.0f, float(R * R) - d * d));
-        const float base = std::atan2(ny, nx);           // direction toward the ground
-        const float span = std::acos(std::max(-1.0f, std::min(1.0f, d / R)));
-        constexpr int kSteps = 24;
-        lv_point_t prev = {int32_t(mx - dx * half), int32_t(my - dy * half)};
-        const lv_point_t mid = {int32_t(std::lround(mx)), int32_t(std::lround(my))};
-        for (int i = 0; i <= kSteps; ++i) {
-        const float a = base + span - 2 * span * i / kSteps;
-        const lv_point_t q = {c.x + int32_t(std::lround(R * std::cos(a))), c.y + int32_t(std::lround(R * std::sin(a)))};
-        if (i > 0) p.triangle(mid, prev, q, kGround);
-        prev = q;
+        // The ground, as one horizontal span per row of the disc: each is a
+        // plain fill, where triangles cost three masks over their whole box
+        // (the 24-triangle fan took most of the dial's ~30 ms). The spans run
+        // a pixel past R, under the rim; the horizon line covers their edge.
+        const float rr = float(R + 1) * float(R + 1);
+        for (int32_t y = c.y - R - 1; y <= c.y + R + 1; ++y) {
+            const float fy = float(y) + 0.5f - float(c.y);
+            if (fy * fy >= rr) continue;
+            const float w = std::sqrt(rr - fy * fy);
+            float x0 = float(c.x) - w, x1 = float(c.x) + w;
+            // Ground side of the horizon: (x - mx) * nx + (y - my) * ny >= 0.
+            const float k = -(float(y) + 0.5f - my) * ny;  // need (x - mx) * nx >= k
+            if (std::fabs(nx) < 1e-4f) {
+                if (k > 0) continue;  // the whole row is sky
+            } else if (nx > 0) {
+                x0 = std::max(x0, mx + k / nx);
+            } else {
+                x1 = std::min(x1, mx + k / nx);
+            }
+            const int32_t a = int32_t(std::lround(x0)), b = int32_t(std::lround(x1)) - 1;
+            if (b >= a) p.span(a, b, y, kGround);
         }
+        const float half = std::sqrt(std::max(0.0f, float(R * R) - d * d));
         p.line({int32_t(mx - dx * half), int32_t(my - dy * half)}, {int32_t(mx + dx * half), int32_t(my + dy * half)},
            kText, 2);
     }
