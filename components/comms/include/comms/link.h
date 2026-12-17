@@ -10,7 +10,7 @@
 //   robot -> URC   telemetry, no type field, any subset of:
 //                  rv, heading, pos [x,y], t_pos [x,y], t_name, nav, obstacle,
 //                  gps_sc, gps_sf, state, pid_p, pid_i, pid_d
-//                  and, proposed for Roz (not sent by its code yet):
+//                  and, from Roz (since 2026-12-17; each only once it's known):
 //                  rng [F,FL,FR,L,R] mm, att [pitch,roll] deg, ht [temp C, servo id],
 //                  ps power source, lt loop time ms
 //
