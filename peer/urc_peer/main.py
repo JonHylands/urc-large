@@ -6,7 +6,9 @@ import time
 import json
 
 
-PENDU_MAC_ADDRESS = b'\xf4\x12\xfa\x9f\x1c0'
+# The URC to send to until one is heard: URC-LARGE. The bridge then answers
+# whichever URC spoke to it last (the old MicroPython URC was f4:12:fa:9f:1c:30).
+URC_MAC_ADDRESS = b'\x28\x84\x85\x87\xba\x74'
 
 
 class Metro:
@@ -33,7 +35,7 @@ class Metro:
 
 class RobotComms:
     def __init__(self):
-        self.comms = Telemetry(PENDU_MAC_ADDRESS)
+        self.comms = Telemetry(URC_MAC_ADDRESS)
         self.comms.register_telemetry_callback(self.command_callback)
         # rxbuf: a whole long packet (up to ~3.9 KB, sent on as fragments) fits.
         self.robot_port = UART(1, baudrate=1000000, tx=43, rx=44, rxbuf=4096, timeout=1000)
@@ -72,5 +74,10 @@ try:
             led_value = led_value ^ 1
         rc.update()
         time.sleep_ms(1)
-except:
-   machine.reset()
+except KeyboardInterrupt:
+    # Ctrl-C (rshell, mpremote) stops here, at the REPL, so files can be copied.
+    # (A bare except used to catch it too and reset, which left no way in over USB.)
+    print('Stopped')
+except Exception as err:
+    print('Bridge failed: {!r}; resetting'.format(err))
+    machine.reset()

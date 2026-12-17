@@ -35,8 +35,8 @@ class Telemetry:
         whole = self.joiner.feed(packet_bytes)
         if self.joiner.drops != drops:
             print('Incomplete long packet from URC dropped')
-        if whole is None:
-            return
+        if whole is None or not whole.startswith(b'{'):
+            return  # a fragment of a longer packet, or a keep-alive (the GEEK sends b'~')
         try:
             packet = json.loads(whole)
         except ValueError:
@@ -58,6 +58,16 @@ class Telemetry:
             mac, msg = interface.recv(0)  # 0 timeout == no waiting
             if mac is None:
                 return
+            # A different URC: answer that one from now on. Only for real packets
+            # (JSON or a fragment), never the GEEK bridge's 1-byte keep-alives.
+            if mac != self.peer_mac and (msg[:1] == b'{' or frag.is_fragment(msg)):
+                try:
+                    self.esp_now.add_peer(mac)
+                except OSError:
+                    pass  # already a peer
+                print('URC is now {}'.format(mac))
+                self.peer_mac = mac
+                self.joiner = frag.Joiner()
             self.process_packet(msg)
 
     def shutdown(self):
