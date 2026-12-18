@@ -22,6 +22,55 @@ Handoff notes for the next session. Delete or update as things get done.
   `../Roz/ROZ_WORKLIST.md`.
 - The firmware on the board is the latest build.
 
+## Planned: hold-to-run trigger, run marks and a clapperboard (designed 2026-12-18)
+
+Agreed with Jon; nothing built yet. It's part of a wider plan for tracking test runs and their
+videos: the full design is in `../crawler/NOTES.md` ("Run tracking, video and the URC trigger").
+The URC's part:
+
+- **The trigger:** a single hold button on a cable plugged into the URC that's in control, plus a
+  second line that tells the URC a trigger is plugged in. As on the old MicroPython URC
+  (`../urc/code/rover_window.py`), both are inputs with pull-ups, **active low**: the detect line
+  reads low when the trigger is plugged in, the button line low while held. A cut wire on either
+  reads unplugged or released, so it pauses. The old URC used GPIO15 (button) and GPIO16
+  (detect), but on URC-LARGE GPIO16 is the touch controller's INT: choose free pins, and add
+  them to `docs/hardware.md`.
+- **Prior art:** the old URC already does hold-to-run (`MissionRun` in
+  `../urc/code/robot_session.py`, statuses N/C, RELEASE, OFF, ON). Port its logic, including
+  two rules:
+  - The trigger must be released once after the mission opens before it can start the robot,
+    so a trigger already held (or taped down) can't set it off.
+  - Paused is repeated every second (always safe); running is never repeated, so after a lost
+    link the robot stays stopped until the trigger is pressed again.
+- **The plug sets the mode,** at mission start: trigger plugged in means **hold-to-run**, for
+  RoboMagellan competitions that require it; no trigger means **touch** mode, tap to pause, as
+  today, for casual testing. No press-to-stop mode is planned.
+- **Hold-to-run:**
+  - The mission starts paused, as now; holding the trigger sends go, and releasing it sends
+    pause at once. Pressing again resumes. The URC never sends go without the button held.
+  - The mode is fixed for the run. Unplugging mid-run counts as a release (pause), and the URC
+    must not drop into touch mode. It says the trigger was unplugged; plug it back in and hold,
+    or end the run.
+  - Any fault reads as "not held": the button is normally open, so a cut wire reads released, and
+    a failing detect line reads unplugged, which also pauses.
+  - The URC sends HELLO more often, and asks the robot for a short link timeout (about 1 s
+    instead of 6) for the run.
+  - The run screen shows the mode large, so competition mode can't be mistaken for casual.
+- **Touch mode:** pause on touch-down anywhere on the run screen's large area, at once, however
+  long the press: a panicked press is often held. Today `RunSession::toggle_pause`
+  (`main/ui/screens/roz_run.cpp`) toggles on a tap; check when it fires.
+- **Marks:** a separate mark button in a corner of the run screen, in both modes (the trigger has
+  only one button). A tap drops a "look here" event into the robot's log. Never on the pause area.
+- **Clapperboard:** at mission start, the run screen shows a QR code with the run ID and the
+  robot's clock for a few seconds, to hold up to a camera. It syncs video to the log exactly.
+- **Protocol:** new messages or fields are needed (a mark, the mode at mission start, the link
+  timeout request, the run ID for the QR code). Change `protocol/urc_protocol.schema.json` first,
+  then copy it to Roz and Crawler as usual.
+- **The web URC** has no trigger: touch mode and marks only.
+- **Robot side** (Crawler first, Roz later): log the mode in the run's header, log trigger
+  releases and marks as events, and honour the shorter link timeout. Check that Crawler's STM32
+  acts on a pause straight from the bridge, so a stuck Pi can't delay a stop.
+
 ## Menu cards and the backdrop (2026-12-16, on the desktop)
 
 - Menus are chains of cards (`main/ui/screens/card_window.*`, previews and status lines in
