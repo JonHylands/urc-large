@@ -73,11 +73,17 @@ export function buildRobotChain() {
   watchControlRequests(roz, blue);
   const rozMissionItem = rozMissions.item();
   rozMissionItem.action = controlGate(roz, blue, rozMissionItem.action);
+  // So does Crawler (crawler/python/autonomy/control.py), as on URC-LARGE (main/robots.cpp). A web
+  // URC's packets never reach Crawler's STM32, so its controller pauses a run when the HELLOs stop.
+  crawler.saysHello = true;
+  watchControlRequests(crawler, orange);
+  const crawlerMissionItem = crawlerMissions.item();
+  crawlerMissionItem.action = controlGate(crawler, orange, crawlerMissionItem.action);
   const nav = Navigator.get();
 
   const chain = new WindowChain('robots', [
     new RobotWindow('CRAWLER', images.photos.CRAWLER, orange,
-      [crawlerMissions.item(), todo('SENSORS', radar(crawler), linkStatus(crawler)), todo('MOTORS', gauge())],
+      [crawlerMissionItem, todo('SENSORS', radar(crawler), linkStatus(crawler)), todo('MOTORS', gauge())],
       () => crawlerMissions.opened()),
     new RobotWindow('PENDU', images.photos.PENDU, purple,
       [penduMissions.item(), todo('SENSORS', radar(pendu), linkStatus(pendu)), todo('PID', response())],
