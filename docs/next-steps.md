@@ -26,7 +26,10 @@ Handoff notes for the next session. Delete or update as things get done.
 
 Agreed with Jon; nothing built yet. It's part of a wider plan for tracking test runs and their
 videos: the full design is in `../crawler/NOTES.md` ("Run tracking, video and the URC trigger").
-The URC's part:
+**For Crawler only for now.** Crawler's missions use the generic run screen (`RunWindow`,
+`run_screens.*`, screen "telemetry"), which Pendu's use too: build it there, switched on per robot
+(set up in `main/robots.cpp`, Crawler only). Leave Roz's run screen (`roz_run.*`) as it is: Roz
+gets it when it moves to the shared controller. The URC's part:
 
 - **The trigger:** a single hold button on a cable plugged into the URC that's in control, plus a
   second line that tells the URC a trigger is plugged in. As on the old MicroPython URC
@@ -67,7 +70,7 @@ The URC's part:
   timeout request, the run ID for the QR code). Change `protocol/urc_protocol.schema.json` first,
   then copy it to Roz and Crawler as usual.
 - **The web URC** has no trigger: touch mode and marks only.
-- **Robot side** (Crawler first, Roz later): log the mode in the run's header, log trigger
+- **Robot side** (Crawler only for now; Roz gets it when it moves to the shared controller): log the mode in the run's header, log trigger
   releases and marks as events, and honour the shorter link timeout. Check that Crawler's STM32
   acts on a pause straight from the bridge, so a stuck Pi can't delay a stop.
 
