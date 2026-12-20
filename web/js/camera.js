@@ -14,8 +14,11 @@
 // open: the Pi shares its CPU with the control loop, so never during a run. A
 // lost connection carries on where it stopped; the copy here is deleted only
 // once the server has it all. Each recording gets a JSON file beside it on the
-// server: when (phone wall clock) each stretch was recorded, at what time in
-// the video, to match it to the robot's own logs across pauses.
+// server: when each stretch was recorded, at what time in the video, to match
+// it to the robot's own logs across pauses. The phone's clock can be seconds
+// off the robot's, so when a run screen opens the pane times a few requests to
+// the server's clock (/urc/time) and keeps the quickest: the file is named, and
+// each stretch given (robot_ms), by the robot's clock.
 //
 // The camera needs a secure page (HTTPS, or localhost). For a phone on the
 // robot's plain HTTP: chrome://flags, "Insecure origins treated as secure",
@@ -31,6 +34,7 @@ const PART = 1024 * 1024;     // upload size per request
 const RETRY_MS = 10000;
 const AUTO_KEY = 'urc.camera.auto';
 const META_PREFIX = 'urc.video.';
+const CLOCK_SAMPLES = 6;      // round trips to the robot's clock; the quickest counts
 // A recording's name (as urc_web.py takes it): other files in the folder, such as Chrome's .crswap
 // while a recording is open, aren't recordings.
 const RECORDING = /^[A-Za-z0-9_-]+\.(webm|mp4)$/;
@@ -134,6 +138,7 @@ class CameraPane {
     this.uploading = false;
     this.wakeLock = null;
     this.auto = localStorage.getItem(AUTO_KEY) === '1';
+    this.clock = null;        // {offset_ms: robot clock minus the phone's, rtt_ms, samples}
     this.built = false;
     setInterval(() => this.tick(), 500);
     setTimeout(() => this.uploadAll(), 3000);   // anything left from before a reload
@@ -182,7 +187,28 @@ class CameraPane {
     setSidePane(this.el);
     this.startCamera();
     this.keepAwake();
+    this.measureClock();
   }
+
+  // The robot's clock minus the phone's, from the quickest of a few round trips (its error is at
+  // most half that trip). Before RUN is pressed, so never while the robot walks.
+  async measureClock() {
+    let best = null;
+    for (let i = 0; i < CLOCK_SAMPLES; i++) {
+      try {
+        const t0 = performance.now(), w0 = Date.now();
+        const res = await fetch(`${Link.get().base}/urc/time?t=${i}`, { cache: 'no-store' });
+        const { ms } = await res.json();
+        const rtt = performance.now() - t0;
+        if (!best || rtt < best.rtt_ms) best = { offset_ms: Math.round(ms - (w0 + rtt / 2)), rtt_ms: Math.round(rtt) };
+      } catch { /* an older server, or no link: keep what we had */ }
+    }
+    if (!best) return;
+    this.clock = { ...best, samples: CLOCK_SAMPLES, measured_ms: Date.now() };
+    console.log(`camera: robot clock ${best.offset_ms >= 0 ? '+' : ''}${best.offset_ms} ms from the phone's (\u00b1${Math.ceil(best.rtt_ms / 2)} ms)`);
+  }
+
+  robotNow() { return Date.now() + (this.clock?.offset_ms || 0); }
 
   missionRunning(on) {
     if (!this.session) return;
@@ -253,7 +279,7 @@ class CameraPane {
     const mime = pickMime();
     if (mime === null) { this.showMessage('This browser cannot record video.'); return; }
     const ext = mime.startsWith('video/mp4') ? '.mp4' : '.webm';
-    const name = `${stamp()}_${slug(this.session.mission)}${ext}`;
+    const name = `${stamp(new Date(this.robotNow()))}_${slug(this.session.mission)}${ext}`;
     const rec = {
       name, mime, robot: this.session.robot, mission: this.session.mission,
       writes: Promise.resolve(), segments: [], recordedMs: 0, since: 0, bytes: 0, stopped: null,
@@ -314,7 +340,10 @@ class CameraPane {
     const meta = {
       name: rec.name, robot: rec.robot, mission: rec.mission,
       mime: rec.mime, bitrate: BITRATE, seconds: Math.round(rec.recordedMs) / 1000, bytes: rec.bytes,
-      segments: rec.segments, camera: this.stream?.getVideoTracks()[0]?.getSettings() || null,
+      // wall_ms is the phone's clock; robot_ms the robot's (Unix ms; a cycle log's header start), when clock is known.
+      clock: this.clock,
+      segments: rec.segments.map((g) => (this.clock ? { ...g, robot_ms: g.wall_ms + this.clock.offset_ms } : g)),
+      camera: this.stream?.getVideoTracks()[0]?.getSettings() || null,
       user_agent: navigator.userAgent,
     };
     localStorage.setItem(META_PREFIX + rec.name, JSON.stringify(meta));
