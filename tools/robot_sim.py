@@ -565,6 +565,7 @@ def main():
     ap.add_argument("--web", action="store_true",
                     help="no GEEK: serve the web URC (web/) and talk to it over HTTP (web/urc_web.py)")
     ap.add_argument("--web-port", type=int, default=8080, help="with --web: the port (default %(default)s)")
+    ap.add_argument("--video-dir", help="with --web: keep the camera pane's recordings here (default: none)")
     args = ap.parse_args()
     if args.web:
         return main_web(args)
@@ -675,7 +676,7 @@ def main_web(args):
     inbox = queue.Queue()
     web_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "web")
     server = URCWebServer(args.robot.upper(), inbox.put, web_dir=web_dir, port=args.web_port,
-                          server_name="robot_sim").start()
+                          server_name="robot_sim", video_dir=args.video_dir).start()
 
     def send(obj):
         obj = getattr(robot, "address", lambda o: o)(obj)

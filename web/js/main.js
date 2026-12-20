@@ -12,10 +12,12 @@ import { SIZE, CENTER, css, drawText } from './draw.js';
 import { loadThemes, palette, themeCount, theme, setTheme } from './theme.js';
 import { Navigator, WindowChain } from './nav.js';
 import { Link } from './link.js';
+import { sidePane, onSidePaneChange } from './layout.js';
 import { AdminWindow, ThemeWindow, DiagnosticsWindow } from './screens/admin.js';
 import { buildRobotChain } from './screens/robots.js';
 import './screens/roz_run.js';
 import './screens/calibrate_run.js';
+import { camera } from './camera.js';
 
 const params = new URLSearchParams(location.search);
 const canvas = document.getElementById('screen');
@@ -26,6 +28,9 @@ let scale = 1;
 // The canvas covers the whole window, so touches around the circle count too
 // (a swipe up may start below it). The circle sits in the middle, just inside
 // the window's shorter side, with a faint ring around it to show its edge.
+// With a side pane (the camera, during a run), the window splits along its
+// longer side: the circle in the first half (top or left), the pane, a square,
+// in the other.
 const MARGIN_CSS = 10;
 let originX = 0, originY = 0; // the circle's box in canvas pixels
 function fit() {
@@ -35,12 +40,25 @@ function fit() {
   canvas.style.height = h + 'px';
   canvas.width = Math.round(w * dpr);
   canvas.height = Math.round(h * dpr);
-  const css = Math.max(100, Math.floor(Math.min(w, h)) - 2 * MARGIN_CSS);
+  // The circle's region, in CSS pixels.
+  let rx = 0, ry = 0, rw = w, rh = h;
+  const pane = sidePane();
+  if (pane) {
+    const portrait = h >= w;
+    if (portrait) rh = h / 2; else rw = w / 2;
+    const px = portrait ? 0 : w / 2, py = portrait ? h / 2 : 0;
+    const size = Math.max(100, Math.floor(Math.min(rw, rh)) - 2 * MARGIN_CSS);
+    Object.assign(pane.style, {
+      left: `${px + (rw - size) / 2}px`, top: `${py + (rh - size) / 2}px`, width: `${size}px`, height: `${size}px`,
+    });
+  }
+  const css = Math.max(100, Math.floor(Math.min(rw, rh)) - 2 * MARGIN_CSS);
   scale = (css * dpr) / SIZE;
-  originX = (canvas.width - css * dpr) / 2;
-  originY = (canvas.height - css * dpr) / 2;
+  originX = (rx + (rw - css) / 2) * dpr;
+  originY = (ry + (rh - css) / 2) * dpr;
   nav.invalidate();
 }
+onSidePaneChange(fit);
 
 // The page's errors: shown on the screen for a while, and sent to the robot's log.
 let lastError = null; // {text, at}
@@ -218,7 +236,7 @@ async function start() {
   window.addEventListener('resize', fit);
   requestAnimationFrame(frame);
 
-  window.urc = { nav, link, runScript, palette };
+  window.urc = { nav, link, runScript, palette, camera };
   if (params.get('script')) {
     await sleep(300);
     runScript(params.get('script'));

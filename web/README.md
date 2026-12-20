@@ -30,6 +30,33 @@ Screen gives it the whole screen. Roz's options: `--web-port` (0 turns it off) a
 The handheld URC and the web URC can be used at the same time: Roz sends every
 packet to both, and takes commands from either.
 
+## The camera pane
+
+On a mission's run screen the web URC shows the phone's camera beside the
+round screen (below it in portrait, beside it in landscape), to film the run:
+Android won't split-screen its own camera app. It stays while the run's pages
+are swiped, and goes when the mission ends (`js/camera.js`, `js/layout.js`).
+
+- **REC / STOP** records by hand.
+- **AUTO** (remembered): the recording starts when the mission runs, pauses
+  while it's paused (one file a run), and stops when it ends.
+
+720p at 4 Mbps, about 30 MB a minute, MP4 where Chrome can, else WebM. The
+recording is kept in the browser's storage as it goes, then sent to the robot's
+server once no mission is open (never during a run: the Pi's control loop
+shares the CPU), 1 MB a request, carrying on where it stopped after a lost
+connection; the phone's copy goes once the server has it all. On the robot it
+lands in `video_dir` (Roz: `~/roz-py/logs/videos`) as
+`2026-12-20_09-15-24_wander.mp4`, with a `.json` beside it: when (the phone's
+clock) each stretch was recorded, and at what time in the video, to match it
+to the run's logs across pauses.
+
+The camera needs a secure page. On the robot's plain HTTP, in Chrome on the
+phone: `chrome://flags`, **Insecure origins treated as secure**, add
+`http://<the robot>:8080`, relaunch. Without it the pane says so. `localhost`
+is secure already, so `tools/robot_sim.py roz --web --video-dir DIR` tests it
+on a desktop (`tools/web_console.mjs` gives its Chrome a fake camera).
+
 ## Testing without a robot
 
     python3 tools/robot_sim.py roz --web           # or pendu, crawler; --web-port 8090

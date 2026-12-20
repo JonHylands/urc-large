@@ -35,6 +35,8 @@ async function ensureChrome() {
   mkdirSync(dir, { recursive: true });
   const chrome = spawn('google-chrome', [
     '--headless=new', '--disable-gpu', '--no-sandbox', '--hide-scrollbars', `--remote-debugging-port=${PORT}`,
+    // A fake camera, allowed without asking: for the camera pane (js/camera.js).
+    '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream',
     `--user-data-dir=${dir}`, `--window-size=${WIDTH},${HEIGHT}`, 'about:blank',
   ], { detached: true, stdio: 'ignore' });
   chrome.unref();
