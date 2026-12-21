@@ -328,6 +328,9 @@ export class Link {
       this.connected = true;
       this.connectedAt = performance.now();
       console.log(`linked to ${this.robotName} (${hello.server || 'server'})`);
+      // The phone's clock, for a robot with no network time (on its own access point): the robot
+      // uses it only if its clock isn't synced. Older servers answer 404, which doesn't matter.
+      fetch(this.base + '/urc/clock', { method: 'POST', body: JSON.stringify({ ms: Date.now() }) }).catch(() => {});
       this.onState?.();
     });
     src.onmessage = (e) => {
