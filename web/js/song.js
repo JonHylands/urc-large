@@ -2,7 +2,11 @@
 //
 // songs/songs.json (beside index.html) names the missions that have one:
 //
-//   {"I'm Roz": {"file": "ImRoz.mp3"}}
+//   {"I'm Roz": {"file": "ImRoz.mp3", "offset_ms": 0}}
+//
+// offset_ms moves the song against the robot: + plays it later (the robot's moves come earlier
+// against the music: for a robot that looks late), - starts it that far in (a robot that looks
+// early). Edit it in the robot's copy (~/urc-web/songs/songs.json) and reload the page.
 //
 // A run screen calls missionOpened() when it starts (RUN pressed: the song is fetched and
 // decoded then, so it starts without a gap), missionRunning(true / false) as the mission
@@ -20,7 +24,8 @@ class SongPlayer {
     this.buffer = null;
     this.source = null;
     this.offset = 0;        // seconds into the song when it last paused
-    this.startedAt = 0;     // ctx.currentTime when it last started
+    this.startedAt = 0;     // ctx.currentTime at which the song's start played (or would have)
+    this.offsetMs = 0;      // songs.json's offset_ms for this mission's song
     this.mission = null;
     this.loading = null;
   }
@@ -35,6 +40,7 @@ class SongPlayer {
       if (!res.ok) return null;
       const entry = (await res.json())[mission];
       if (!entry) return null;
+      this.offsetMs = Number(entry.offset_ms) || 0;
       const song = await fetch(`songs/${entry.file}`);
       if (!song.ok) throw new Error(`songs/${entry.file}: ${song.status}`);
       const data = await song.arrayBuffer();
@@ -50,7 +56,7 @@ class SongPlayer {
 
   missionRunning(on) {
     if (!on) {
-      if (this.source) this.offset += this.ctx.currentTime - this.startedAt;
+      if (this.source) this.offset = Math.max(0, this.ctx.currentTime - this.startedAt);
       this.stop();
       return;
     }
@@ -59,8 +65,15 @@ class SongPlayer {
     const source = this.ctx.createBufferSource();
     source.buffer = this.buffer;
     source.connect(this.ctx.destination);
-    this.startedAt = this.ctx.currentTime;
-    source.start(0, this.offset);
+    const now = this.ctx.currentTime;
+    if (this.offset === 0 && this.offsetMs > 0) {          // the first start, the song held back
+      this.startedAt = now + this.offsetMs / 1000;
+      source.start(this.startedAt, 0);
+    } else {
+      const from = this.offset === 0 ? Math.max(0, -this.offsetMs / 1000) : this.offset;
+      this.startedAt = now - from;
+      source.start(0, from);
+    }
     this.source = source;
   }
 
