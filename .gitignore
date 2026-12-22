@@ -10,3 +10,4 @@ dependencies.lock
 # Robot MAC addresses: see data/robots.example.json
 data/robots.json
 __pycache__/
+web/songs/*.mp3

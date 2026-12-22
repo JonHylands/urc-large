@@ -18,6 +18,7 @@ import { CardWindow, drawTickRing, route, gauge, linkStatus, unlinkedStatus } fr
 import { infoOverlay, infoGlyph } from './info.js';
 import { urcVolts } from '../battery.js';
 import { camera } from '../camera.js';
+import { song } from '../song.js';
 
 const REASK_MS = 10000;
 
@@ -353,13 +354,17 @@ export class RunWindow extends Window {
     }
     this.nav.setScreensaverEnabled(false);
     this.every(200, () => {});
-    if (this.options.sends) camera().missionOpened(this.robot, this.name);
+    if (this.options.sends) {
+      camera().missionOpened(this.robot, this.name);
+      song().missionOpened(this.robot, this.name);
+    }
   }
 
   onDeactivate() {
     if (this.options.sends) this.robot.sendType('MISSION-ENDED');
     this.nav.setScreensaverEnabled(true);
     camera().missionClosed();
+    song().missionClosed();
   }
 
   elapsedMs() {
@@ -377,6 +382,7 @@ export class RunWindow extends Window {
     this.paused = !this.paused;
     if (this.options.sends) this.robot.sendType('MISSION-STATUS', { paused: this.paused });
     camera().missionRunning(!this.paused);
+    song().missionRunning(!this.paused);
     this.invalidate();
   }
 

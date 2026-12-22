@@ -25,6 +25,7 @@ import { topdown } from '../roz_geom.js';
 import { urcVolts } from '../battery.js';
 import { registerRunScreen } from './missions.js';
 import { camera } from '../camera.js';
+import { song } from '../song.js';
 import {
   C, RANGE_MAX_MM, CONE_MAX, CONE_HALF, OBSTACLE_MM, ROZ, rangeColor, mmText, metresText, drawAttitude,
 } from './roz_draw.js';
@@ -76,6 +77,7 @@ class RunSession {
     robot.sendType('MISSION-STARTED', extra);
     Navigator.get().setScreensaverEnabled(false);
     camera().missionOpened(robot, mission);
+    song().missionOpened(robot, mission);
     console.log(`mission '${mission}' started (paused)`);
   }
 
@@ -86,6 +88,7 @@ class RunSession {
     this.robot.sendType('MISSION-ENDED');
     Navigator.get().setScreensaverEnabled(true);
     camera().missionClosed();
+    song().missionClosed();
     console.log(`mission '${this.mission}' ended after ${Math.trunc(this.elapsedMs() / 1000)} s, walked ${(this.walkedMm / 1000).toFixed(1)} m`);
   }
 
@@ -100,6 +103,7 @@ class RunSession {
     this.paused = !this.paused;
     this.robot.sendType('MISSION-STATUS', { paused: this.paused });
     camera().missionRunning(!this.paused);
+    song().missionRunning(!this.paused);
   }
 
   elapsedMs() {
